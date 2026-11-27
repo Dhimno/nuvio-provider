@@ -69,6 +69,15 @@ async function resolveContentId(baseUrl, bestMatch, wantSeries, season, episode,
         if (matched && matched.id) return String(matched.id);
     } catch (_) {}
 
+    try {
+        const seriesAlt = await fetchJson(`${baseUrl}/api/serieses/${slug}`, { headers });
+        const seasons = (seriesAlt && seriesAlt.seasons) || [];
+        const targetS = seasons.find((s) => Number(s.seasonNumber) === sNum);
+        const eps = (targetS && targetS.episodes) || [];
+        const matched = eps.find((ep) => Number(ep.episodeNumber) === eNum);
+        if (matched && matched.id) return String(matched.id);
+    } catch (_) {}
+
     return null;
 }
 
@@ -88,6 +97,11 @@ function mapRedeemSubtitles(subsArray, baseUrl) {
         .filter(Boolean);
 }
 
+function sleepMs(ms) {
+    if (typeof setTimeout !== 'function' || ms <= 0) return Promise.resolve();
+    return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 async function fetchIdlixSessionStreams(baseUrl, contentId, wantSeries, pageUrl) {
     const headers = buildIdlixHeaders(baseUrl, { Referer: pageUrl });
     const playInfoType = wantSeries ? 'episode' : 'movie';
@@ -99,7 +113,22 @@ async function fetchIdlixSessionStreams(baseUrl, contentId, wantSeries, pageUrl)
         return [];
     }
 
+    if (playInfo.kind === 'gate' && playInfo.unlockAt && playInfo.serverNow) {
+        const waitMs = Math.max(0, Number(playInfo.unlockAt) - Number(playInfo.serverNow));
+        if (waitMs > 0 && waitMs <= 16500) {
+            await sleepMs(waitMs + 300);
+        }
+    }
+
     let claimJson = await postJson(`${baseUrl}/api/watch/session/claim`, { gateToken: playInfo.gateToken }, headers);
+    let retries = 0;
+    while (claimJson && claimJson.kind === 'pending' && retries < 3) {
+        const rem = Math.min(Math.max(500, Number(claimJson.remainingMs || 1000) + 200), 3000);
+        await sleepMs(rem);
+        claimJson = await postJson(`${baseUrl}/api/watch/session/claim`, { gateToken: playInfo.gateToken }, headers);
+        retries++;
+    }
+
     const claim = claimJson && claimJson.claim;
     let streamUrl = claimJson && claimJson.initialMasterUrl;
     let subtitles = [];

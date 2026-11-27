@@ -525,6 +525,15 @@ function resolveContentId(baseUrl, bestMatch, wantSeries, season, episode, heade
       if (matched && matched.id) return String(matched.id);
     } catch (_) {
     }
+    try {
+      const seriesAlt = yield fetchJson(`${baseUrl}/api/serieses/${slug}`, { headers });
+      const seasons = seriesAlt && seriesAlt.seasons || [];
+      const targetS = seasons.find((s) => Number(s.seasonNumber) === sNum);
+      const eps = targetS && targetS.episodes || [];
+      const matched = eps.find((ep) => Number(ep.episodeNumber) === eNum);
+      if (matched && matched.id) return String(matched.id);
+    } catch (_) {
+    }
     return null;
   });
 }
@@ -541,6 +550,10 @@ function mapRedeemSubtitles(subsArray, baseUrl) {
     };
   }).filter(Boolean);
 }
+function sleepMs(ms) {
+  if (typeof setTimeout !== "function" || ms <= 0) return Promise.resolve();
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
 function fetchIdlixSessionStreams(baseUrl, contentId, wantSeries, pageUrl) {
   return __async(this, null, function* () {
     const headers = buildIdlixHeaders(baseUrl, { Referer: pageUrl });
@@ -551,7 +564,20 @@ function fetchIdlixSessionStreams(baseUrl, contentId, wantSeries, pageUrl) {
       console.warn("[IDLIX] Turnstile verification required for guest playback; configure cf_clearance or try another provider.");
       return [];
     }
+    if (playInfo.kind === "gate" && playInfo.unlockAt && playInfo.serverNow) {
+      const waitMs = Math.max(0, Number(playInfo.unlockAt) - Number(playInfo.serverNow));
+      if (waitMs > 0 && waitMs <= 16500) {
+        yield sleepMs(waitMs + 300);
+      }
+    }
     let claimJson = yield postJson(`${baseUrl}/api/watch/session/claim`, { gateToken: playInfo.gateToken }, headers);
+    let retries = 0;
+    while (claimJson && claimJson.kind === "pending" && retries < 3) {
+      const rem = Math.min(Math.max(500, Number(claimJson.remainingMs || 1e3) + 200), 3e3);
+      yield sleepMs(rem);
+      claimJson = yield postJson(`${baseUrl}/api/watch/session/claim`, { gateToken: playInfo.gateToken }, headers);
+      retries++;
+    }
     const claim = claimJson && claimJson.claim;
     let streamUrl = claimJson && claimJson.initialMasterUrl;
     let subtitles = [];

@@ -246,3 +246,71 @@ export async function extractKrakenFilesUrl(url) {
         return null;
     }
 }
+
+/**
+ * Pure-JS Dean Edwards p,a,c,k,e,d unpacker (safe for Hermes/QuickJS without eval).
+ */
+export function unpackPackedScript(html) {
+    const regex = /eval\(function\(p,a,c,k,e,[dr]\)\{[\s\S]*?\}\(\s*(['"])([\s\S]*?)\1\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*(['"])([\s\S]*?)\5\.split\(\s*['"]\|['"]\s*\)/g;
+    let out = '';
+    let match;
+    while ((match = regex.exec(String(html || ''))) !== null) {
+        const p = match[2];
+        const a = parseInt(match[3], 10);
+        const c = parseInt(match[4], 10);
+        const k = match[6].split('|');
+        if (!a || !c) continue;
+
+        const encode = (n) =>
+            (n < a ? '' : encode(Math.floor(n / a))) +
+            ((n = n % a) > 35 ? String.fromCharCode(n + 29) : n.toString(36));
+
+        const dict = {};
+        for (let i = c - 1; i >= 0; i--) {
+            dict[encode(i)] = k[i] || encode(i);
+        }
+        out += p.replace(/\b\w+\b/g, (w) => (dict[w] !== undefined ? dict[w] : w)) + '\n';
+    }
+    return out || null;
+}
+
+/**
+ * Extracts HLS .m3u8 streams from packed video hosts (Earnvids/Dingtezuni, Smoothpre, StreamWish, etc.).
+ */
+export async function extractPackedEmbed(embedUrl, refererUrl, labelPrefix = 'Stream') {
+    try {
+        let targetUrl = String(embedUrl || '').trim();
+        targetUrl = targetUrl
+            .replace('/d/', '/v/')
+            .replace('/download/', '/v/')
+            .replace('/file/', '/v/')
+            .replace('/f/', '/v/');
+
+        const origin = extractOrigin(targetUrl);
+        const html = await fetchText(targetUrl, {
+            headers: {
+                Referer: refererUrl || `${origin}/`,
+                Origin: origin
+            }
+        });
+
+        const unpacked = unpackPackedScript(html) || html;
+        const m3u8Matches = [...unpacked.matchAll(/["']((?:https?:)?\/\/[^"']+\.m3u8[^"']*)["']/gi)].map((m) =>
+            normalizeUrl(m[1], origin)
+        );
+        const uniqueUrls = [...new Set(m3u8Matches)].filter((u) => /^https?:\/\//i.test(u));
+
+        return uniqueUrls.map((u, idx) => ({
+            url: u,
+            quality: '1080p',
+            serverLabel: uniqueUrls.length > 1 ? `${labelPrefix} #${idx + 1}` : labelPrefix,
+            headers: {
+                Referer: `${origin}/`,
+                Origin: origin
+            },
+            subtitles: []
+        }));
+    } catch (_) {
+        return [];
+    }
+}

@@ -22,7 +22,7 @@ function checkManifestAndBundles() {
     const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
 
     assert(manifest.name && manifest.version, 'manifest.json must have name and version');
-    assert(Array.isArray(manifest.scrapers) && manifest.scrapers.length === 6, 'manifest.scrapers must contain 6 providers');
+    assert(Array.isArray(manifest.scrapers) && manifest.scrapers.length === 11, 'manifest.scrapers must contain 11 providers');
 
     for (const s of manifest.scrapers) {
         assert(s.id && s.name && s.filename, `Invalid scraper entry: ${JSON.stringify(s)}`);
@@ -38,7 +38,7 @@ function checkManifestAndBundles() {
         assert.strictEqual(typeof mod.getStreams, 'function', `${s.filename} must export getStreams`);
         assert.strictEqual(typeof mod.onSettings, 'function', `${s.filename} must export onSettings`);
     }
-    console.log('  OK: All 6 built provider bundles pass ES2016 & contract checks.');
+    console.log(`  OK: All ${manifest.scrapers.length} built provider bundles pass ES2016 & contract checks.`);
 }
 
 async function checkUnitLogic() {
@@ -106,6 +106,11 @@ async function runLiveProviderTests() {
 
     const lk21 = require(path.join(ROOT, 'providers/lk21.js'));
     const pusatfilm = require(path.join(ROOT, 'providers/pusatfilm.js'));
+    const dutamovie = require(path.join(ROOT, 'providers/dutamovie.js'));
+    const savefilm = require(path.join(ROOT, 'providers/savefilm.js'));
+    const ngefilm = require(path.join(ROOT, 'providers/ngefilm.js'));
+    const indomax = require(path.join(ROOT, 'providers/indomax.js'));
+    const blurayufr = require(path.join(ROOT, 'providers/blurayufr.js'));
     const layarasia = require(path.join(ROOT, 'providers/layarasia.js'));
     const idlix = require(path.join(ROOT, 'providers/idlix.js'));
     const kuramanime = require(path.join(ROOT, 'providers/kuramanime.js'));
@@ -128,6 +133,32 @@ async function runLiveProviderTests() {
     const pfSeries = await pusatfilm.getStreams('93405', 'tv', 1, 1);
     console.log(`  PusatFilm Series (Squid Game S1E1): ${pfSeries.length} stream(s) -> ${pfSeries[0]?.url?.slice(0, 65)} (subs: ${pfSeries[0]?.subtitles?.length || 0})`);
     assertValidStreams('pusatfilm-series', pfSeries, { requireNonEmpty: true, requireIndoSubs: true });
+
+    // 2b. DutaMovie Movie (Endgame) & Series (Breaking Bad S5E1, TMDB 1396)
+    const dmMovie = await dutamovie.getStreams('299534', 'movie', null, null);
+    console.log(`  DutaMovie Movie (Endgame): ${dmMovie.length} stream(s) -> ${dmMovie[0]?.url?.slice(0, 65)} (subs: ${dmMovie[0]?.subtitles?.length || 0})`);
+    assertValidStreams('dutamovie-movie', dmMovie, { requireNonEmpty: true, requireIndoSubs: true });
+
+    const dmSeries = await dutamovie.getStreams('1396', 'tv', 5, 1);
+    console.log(`  DutaMovie Series (Breaking Bad S5E1): ${dmSeries.length} stream(s) -> ${dmSeries[0]?.url?.slice(0, 65)} (subs: ${dmSeries[0]?.subtitles?.length || 0})`);
+    assertValidStreams('dutamovie-series', dmSeries, { requireNonEmpty: true, requireIndoSubs: false });
+
+    // 2c. Savefilm, Ngefilm, Indomax, BlurayUFR (Endgame)
+    const sfMovie = await savefilm.getStreams('299534', 'movie', null, null);
+    console.log(`  Savefilm Movie (Endgame): ${sfMovie.length} stream(s) -> ${sfMovie[0]?.url?.slice(0, 65)} (subs: ${sfMovie[0]?.subtitles?.length || 0})`);
+    assertValidStreams('savefilm-movie', sfMovie, { requireNonEmpty: true, requireIndoSubs: true });
+
+    const nfMovie = await ngefilm.getStreams('299534', 'movie', null, null);
+    console.log(`  Ngefilm Movie (Endgame): ${nfMovie.length} stream(s) -> ${nfMovie[0]?.url?.slice(0, 65)} (subs: ${nfMovie[0]?.subtitles?.length || 0})`);
+    assertValidStreams('ngefilm-movie', nfMovie, { requireNonEmpty: true, requireIndoSubs: true });
+
+    const imMovie = await indomax.getStreams('299534', 'movie', null, null);
+    console.log(`  Indomax Movie (Endgame): ${imMovie.length} stream(s) -> ${imMovie[0]?.url?.slice(0, 65)} (subs: ${imMovie[0]?.subtitles?.length || 0})`);
+    assertValidStreams('indomax-movie', imMovie, { requireNonEmpty: true, requireIndoSubs: true });
+
+    const buMovie = await blurayufr.getStreams('299534', 'movie', null, null);
+    console.log(`  BlurayUFR Movie (Endgame): ${buMovie.length} stream(s) -> ${buMovie[0]?.url?.slice(0, 65)} (subs: ${buMovie[0]?.subtitles?.length || 0})`);
+    assertValidStreams('blurayufr-movie', buMovie, { requireNonEmpty: true, requireIndoSubs: true });
 
     // 3. LayarAsia Asian Drama (Take Charge of My Heart, TMDB 289423 S1E10)
     const laStreams = await layarasia.getStreams('289423', 'tv', 1, 10);
@@ -171,7 +202,7 @@ async function runHttpServerTest() {
 
     try {
         const pluginManifest = await (await fetch(`${base}/manifest.json`)).json();
-        assert.strictEqual(pluginManifest.scrapers.length, 6);
+        assert.strictEqual(pluginManifest.scrapers.length, 11);
 
         const pluginJs = await (await fetch(`${base}/providers/lk21.js`)).text();
         assert(pluginJs.includes('getStreams'), 'Served provider JS must contain getStreams');

@@ -13,6 +13,11 @@ Koleksi provider webstream **Bahasa Indonesia (Sub Indo)** untuk aplikasi **Nuvi
 | :--- | :--- | :--- | :--- |
 | **LK21 & NontonDrama** (`lk21`) | Film & Serial TV | PlayCDN HLS (`.m3u8`), HydraX / Abyss MP4 | Hardsub Indo + Soft Sub ID (Abyss & OpenSubtitles v3) |
 | **PusatFilm21** (`pusatfilm`) | Film & Serial TV | KotakAjaib → HydraX / Abyss MP4 | Soft Sub ID (Abyss & OpenSubtitles v3) |
+| **DutaMovie21** (`dutamovie`) | Film & Serial TV | Abyss MP4 + Earnvids HLS (Mirror Dinamis) | Hardsub / Soft Sub ID (Abyss & OpenSubtitles v3) |
+| **Savefilm21** (`savefilm`) | Film & Serial TV | Abyss MP4 + Earnvids HLS (Mirror Dinamis) | Hardsub / Soft Sub ID (Abyss & OpenSubtitles v3) |
+| **Ngefilm21** (`ngefilm`) | Film & Serial TV | Abyss MP4 + Earnvids HLS (Mirror Dinamis) | Hardsub / Soft Sub ID (Abyss & OpenSubtitles v3) |
+| **Indomax21** (`indomax`) | Film & Serial TV | Abyss MP4 + Smoothpre HLS (Mirror Dinamis) | Hardsub / Soft Sub ID (Abyss & OpenSubtitles v3) |
+| **BlurayUFR** (`blurayufr`) | Film & Serial TV (BluRay/WEB-DL) | Abyss MP4 | Soft Sub ID (Abyss & OpenSubtitles v3) |
 | **LayarAsia** (`layarasia`) | Drakor, Drachin, Drama & Film Asia | Abyss / HydraX MP4, Byse AES-GCM HLS | Hardsub / Soft Sub ID (Abyss & OpenSubtitles v3) |
 | **IDLIX** (`idlix`) | Film & Serial TV | Mirror dinamis (`idlixian.com`) → Majorplay HLS | Soft Sub ID (IDLIX Redeem & OpenSubtitles v3) |
 | **Kuramanime** (`kuramanime`) | Anime TV & Movie | KuramaDrive MP4 (`360p`–`720p`+) | Hardsub Bahasa Indonesia |
