@@ -1,0 +1,29 @@
+{
+  "name": "nuvio-subindo-addon",
+  "version": "1.0.0",
+  "description": "Nuvio Plugin Repository & Stremio-compatible HTTP Addon providing Indonesian webstream providers (LK21, PusatFilm, LayarAsia, IDLIX, Kuramanime, Otakudesu) with Indonesian subtitle support.",
+  "main": "server.js",
+  "scripts": {
+    "build": "node build.js",
+    "serve": "node server.js",
+    "start": "node server.js",
+    "test": "node test/verify.js"
+  },
+  "keywords": [
+    "nuvio",
+    "stremio",
+    "addon",
+    "providers",
+    "indonesia",
+    "sub-indo",
+    "webstream"
+  ],
+  "license": "GPL-3.0",
+  "dependencies": {
+    "cheerio-without-node-native": "^0.20.2",
+    "crypto-js": "^4.2.0"
+  },
+  "devDependencies": {
+    "esbuild": "^0.24.0"
+  }
+}
