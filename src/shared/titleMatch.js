@@ -2,6 +2,19 @@
  * Title normalization, similarity scoring, and quality formatting helpers.
  */
 
+export function foldDiacritics(str) {
+    let s = String(str || '');
+    if (typeof s.normalize === 'function') {
+        s = s.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+    }
+    return s
+        .replace(/[ūûúù]/gi, 'u')
+        .replace(/[ōôóò]/gi, 'o')
+        .replace(/[āâáà]/gi, 'a')
+        .replace(/[īîíì]/gi, 'i')
+        .replace(/[ēêéè]/gi, 'e');
+}
+
 export function cleanIndoTitle(raw) {
     if (!raw) return '';
     return String(raw)
@@ -30,24 +43,30 @@ export function pickSearchQueries(titles, maxCount = 4) {
         out.push(clean);
     };
 
-    const latinTitles = (titles || []).filter((t) => /[a-zA-Z]/.test(String(t || '')));
-    for (const t of latinTitles) {
-        push(t);
+    const latinTitles = (titles || []).filter((t) => /[a-zA-Z]/.test(foldDiacritics(t)));
+    for (const rawTitle of latinTitles) {
+        const folded = foldDiacritics(rawTitle);
+        push(folded);
+        // Romaji long-vowel alias: "Shippuden" <-> "Shippuuden"
+        if (/shippuden/i.test(folded)) {
+            push(folded.replace(/shippuden/gi, 'Shippuuden'));
+        }
         // Handle spaced titles like "Dan Da Dan" -> "Dandadan"
-        if (/\b[a-zA-Z]{2,4}\s+[a-zA-Z]{2,4}\s+[a-zA-Z]{2,4}\b/.test(t)) {
-            push(t.replace(/\s+/g, ''));
+        if (/\b[a-zA-Z]{2,4}\s+[a-zA-Z]{2,4}\s+[a-zA-Z]{2,4}\b/.test(folded)) {
+            push(folded.replace(/\s+/g, ''));
         }
     }
     for (const t of titles || []) {
-        push(t);
+        push(foldDiacritics(t));
     }
     return out.slice(0, maxCount);
 }
 
 export function normalizeTitle(title) {
     if (!title) return '';
-    return cleanIndoTitle(title)
+    return foldDiacritics(cleanIndoTitle(title))
         .toLowerCase()
+        .replace(/\bshippuuden\b/g, 'shippuden')
         .replace(/\(\d{4}\)/g, ' ')
         .replace(/[.,!?;:()[\]{}"'`~_/-]+/g, ' ')
         .replace(/\b(season|bagian|part)\s*\d+\b/g, ' ')

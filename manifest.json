@@ -1,7 +1,7 @@
 {
   "name": "Nuvio SubIndo Providers",
-  "version": "1.2.0",
-  "description": "Koleksi 20 provider webstream Indonesia fokus Film, Series, Drama Asia, Anime, Donghua & Tokusatsu dengan dukungan Subtitle Indonesia.",
+  "version": "1.2.1",
+  "description": "Koleksi 21 provider webstream Indonesia fokus Film, Series, Drama Asia, Anime, Donghua & Tokusatsu dengan dukungan Subtitle Indonesia.",
   "author": "Nuvio SubIndo",
   "scrapers": [
     {
@@ -202,8 +202,8 @@
     {
       "id": "animeindo",
       "name": "AnimeIndo",
-      "description": "Anime Movie & Series Sub Indo dari AnimeIndo (B-Tube / Blogger Direct MP4).",
-      "version": "1.0.0",
+      "description": "Anime Movie & Series Sub Indo dari AnimeIndo (B-Tube / Blogger, YourUpload, MP4Upload Direct MP4 — termasuk Naruto Shippuden & Detective Conan).",
+      "version": "1.1.0",
       "author": "Nuvio SubIndo",
       "supportedTypes": ["movie", "tv"],
       "filename": "providers/animeindo.js",
@@ -211,6 +211,21 @@
       "hasSettings": true,
       "formats": ["mp4"],
       "logo": "https://www.google.com/s2/favicons?domain=anime-indo.lol&sz=128",
+      "contentLanguage": ["id"],
+      "supportsExternalPlayer": true
+    },
+    {
+      "id": "animesail",
+      "name": "AnimeSail",
+      "description": "Arsip Anime TV & Movie Sub Indo lengkap dari AnimeSail (MP4Upload, Abyss, KrakenFiles — termasuk Naruto, Naruto Shippuden 1-500, Detective Conan 1-1224).",
+      "version": "1.0.0",
+      "author": "Nuvio SubIndo",
+      "supportedTypes": ["movie", "tv"],
+      "filename": "providers/animesail.js",
+      "enabled": true,
+      "hasSettings": true,
+      "formats": ["mp4", "m3u8"],
+      "logo": "https://www.google.com/s2/favicons?domain=anisail.com&sz=128",
       "contentLanguage": ["id"],
       "supportsExternalPlayer": true
     },

@@ -114,6 +114,16 @@ export async function resolveMediaMeta(id, mediaType = 'movie') {
             if (t && !uniqueTitles.includes(t)) uniqueTitles.push(t);
         }
 
+        const seasons = Array.isArray(data.seasons)
+            ? data.seasons
+                  .filter((s) => s && typeof s.season_number === 'number' && s.season_number > 0)
+                  .map((s) => ({
+                      seasonNumber: s.season_number,
+                      episodeCount: Number(s.episode_count) || 0
+                  }))
+                  .sort((a, b) => a.seasonNumber - b.seasonNumber)
+            : [];
+
         return {
             tmdbId,
             imdbId: resolvedImdb,
@@ -125,9 +135,25 @@ export async function resolveMediaMeta(id, mediaType = 'movie') {
             isAnime,
             isAnimation,
             originCountries,
-            originalLanguage: data.original_language || ''
+            originalLanguage: data.original_language || '',
+            seasons
         };
     } catch (_) {
         return imdbId ? await fetchCinemetaFallback(imdbId, normalizedType) : null;
     }
+}
+
+export function computeAbsoluteEpisode(meta, season, episode) {
+    const sNum = Number(season || 1);
+    const eNum = Number(episode || 1);
+    if (sNum <= 1 || !meta || !Array.isArray(meta.seasons) || meta.seasons.length === 0) {
+        return eNum;
+    }
+    let offset = 0;
+    for (const s of meta.seasons) {
+        if (s.seasonNumber > 0 && s.seasonNumber < sNum) {
+            offset += s.episodeCount;
+        }
+    }
+    return offset > 0 ? offset + eNum : eNum;
 }

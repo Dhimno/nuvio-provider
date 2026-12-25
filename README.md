@@ -24,7 +24,8 @@ Koleksi provider webstream **Bahasa Indonesia (Sub Indo)** untuk aplikasi **Nuvi
 | **Otakudesu** (`otakudesu`) | Anime TV & Movie | DesuStream → PixelDrain & KrakenFiles MP4 | Hardsub Bahasa Indonesia |
 | **Samehadaku** (`samehadaku`) | Anime TV & Movie | Blogger Direct MP4 (`googlevideo`) + PixelDrain MP4 (`samehadaku.li`) | Hardsub Bahasa Indonesia |
 | **Oploverz** (`oploverz`) | Anime TV & Movie | Blogger Direct MP4 + PixelDrain MP4 | Hardsub Bahasa Indonesia |
-| **AnimeIndo** (`animeindo`) | Anime TV & Movie | B-Tube / Blogger Direct MP4 | Hardsub Bahasa Indonesia |
+| **AnimeIndo** (`animeindo`) | Anime TV & Movie (termasuk Naruto Shippuden & Detective Conan) | B-Tube / Blogger, YourUpload, MP4Upload Direct MP4 | Hardsub Bahasa Indonesia |
+| **AnimeSail** (`animesail`) | Arsip Anime TV & Movie Lengkap (Naruto 1–220, Shippuden 1–500, Detective Conan 1–1224+) | MP4Upload Direct MP4, Abyss MP4, KrakenFiles MP4 | Hardsub Bahasa Indonesia |
 | **Sokuja** (`sokuja`) | Anime TV & Movie | Direct MP4 (`480p`–`1080p`) | Hardsub Bahasa Indonesia |
 | **Anichin** (`anichin`) | Donghua & Anime | DTube HLS, Dailymotion HLS, OK.ru, Abyss MP4 | Hardsub Bahasa Indonesia |
 | **Donghub** (`donghub`) | Donghua & Anime | Dailymotion HLS, DTube HLS, Morencius HLS | Hardsub Bahasa Indonesia |

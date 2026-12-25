@@ -22,7 +22,7 @@ function checkManifestAndBundles() {
     const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
 
     assert(manifest.name && manifest.version, 'manifest.json must have name and version');
-    assert(Array.isArray(manifest.scrapers) && manifest.scrapers.length === 20, 'manifest.scrapers must contain 20 providers');
+    assert(Array.isArray(manifest.scrapers) && manifest.scrapers.length === 21, 'manifest.scrapers must contain 21 providers');
 
     for (const s of manifest.scrapers) {
         assert(s.id && s.name && s.filename, `Invalid scraper entry: ${JSON.stringify(s)}`);
@@ -118,6 +118,7 @@ async function runLiveProviderTests() {
     const samehadaku = require(path.join(ROOT, 'providers/samehadaku.js'));
     const oploverz = require(path.join(ROOT, 'providers/oploverz.js'));
     const animeindo = require(path.join(ROOT, 'providers/animeindo.js'));
+    const animesail = require(path.join(ROOT, 'providers/animesail.js'));
     const sokuja = require(path.join(ROOT, 'providers/sokuja.js'));
     const anichin = require(path.join(ROOT, 'providers/anichin.js'));
     const donghub = require(path.join(ROOT, 'providers/donghub.js'));
@@ -207,11 +208,32 @@ async function runLiveProviderTests() {
     console.log(`  Oploverz Anime: ${opStreams.length} stream(s) -> ${opStreams[0]?.url?.slice(0, 65)}`);
     assertValidStreams('oploverz', opStreams, { requireNonEmpty: true, requireIndoSubs: false });
 
-    // 9. AnimeIndo (Dandadan S2E1, TMDB 240411)
+    // 9. AnimeIndo (Dandadan S2E1 + Naruto Shippuden S1E1 & S2E1 + Detective Conan E1224)
     let aiStreams = await animeindo.getStreams('240411', 'tv', 2, 1);
     if (aiStreams.length === 0) aiStreams = await animeindo.getStreams('200777', 'tv', 2, 12);
-    console.log(`  AnimeIndo: ${aiStreams.length} stream(s) -> ${aiStreams[0]?.url?.slice(0, 65)}`);
+    console.log(`  AnimeIndo (Dandadan): ${aiStreams.length} stream(s) -> ${aiStreams[0]?.url?.slice(0, 65)}`);
     assertValidStreams('animeindo', aiStreams, { requireNonEmpty: true, requireIndoSubs: false });
+
+    const aiShippuden = await animeindo.getStreams('31910', 'tv', 1, 1);
+    console.log(`  AnimeIndo (Naruto Shippuden S1E1): ${aiShippuden.length} stream(s) -> ${aiShippuden[0]?.url?.slice(0, 65)}`);
+    assertValidStreams('animeindo-shippuden', aiShippuden, { requireNonEmpty: true, requireIndoSubs: false });
+
+    const aiConan = await animeindo.getStreams('30983', 'tv', 1, 1224);
+    console.log(`  AnimeIndo (Detective Conan E1224): ${aiConan.length} stream(s) -> ${aiConan[0]?.url?.slice(0, 65)}`);
+    assertValidStreams('animeindo-conan', aiConan, { requireNonEmpty: true, requireIndoSubs: false });
+
+    // 9b. AnimeSail (Naruto Shippuden S1E1 & S2E1 + Detective Conan E1 & E1224)
+    const asShippuden1 = await animesail.getStreams('31910', 'tv', 1, 1);
+    console.log(`  AnimeSail (Naruto Shippuden S1E1): ${asShippuden1.length} stream(s) -> ${asShippuden1[0]?.url?.slice(0, 65)}`);
+    assertValidStreams('animesail-shippuden-s1e1', asShippuden1, { requireNonEmpty: true, requireIndoSubs: false });
+
+    const asShippuden2 = await animesail.getStreams('31910', 'tv', 2, 1);
+    console.log(`  AnimeSail (Naruto Shippuden S2E1 -> Ep33): ${asShippuden2.length} stream(s) -> ${asShippuden2[0]?.url?.slice(0, 65)}`);
+    assertValidStreams('animesail-shippuden-s2e1', asShippuden2, { requireNonEmpty: true, requireIndoSubs: false });
+
+    const asConan1 = await animesail.getStreams('30983', 'tv', 1, 1);
+    console.log(`  AnimeSail (Detective Conan E1): ${asConan1.length} stream(s) -> ${asConan1[0]?.url?.slice(0, 65)}`);
+    assertValidStreams('animesail-conan-e1', asConan1, { requireNonEmpty: true, requireIndoSubs: false });
 
     // 10. Sokuja (Dandadan S1E1, TMDB 240411)
     let skStreams = await sokuja.getStreams('240411', 'tv', 1, 1);
@@ -262,7 +284,7 @@ async function runHttpServerTest() {
 
     try {
         const pluginManifest = await (await fetch(`${base}/manifest.json`)).json();
-        assert.strictEqual(pluginManifest.scrapers.length, 20);
+        assert.strictEqual(pluginManifest.scrapers.length, 21);
 
         const pluginJs = await (await fetch(`${base}/providers/lk21.js`)).text();
         assert(pluginJs.includes('getStreams'), 'Served provider JS must contain getStreams');

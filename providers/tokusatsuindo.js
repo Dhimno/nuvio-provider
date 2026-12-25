@@ -201,6 +201,13 @@ function buildCommonSettings(defaultUrl, options = {}) {
 }
 
 // src/shared/titleMatch.js
+function foldDiacritics(str) {
+  let s = String(str || "");
+  if (typeof s.normalize === "function") {
+    s = s.normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+  }
+  return s.replace(/[ūûúù]/gi, "u").replace(/[ōôóò]/gi, "o").replace(/[āâáà]/gi, "a").replace(/[īîíì]/gi, "i").replace(/[ēêéè]/gi, "e");
+}
 function cleanIndoTitle(raw) {
   if (!raw) return "";
   return String(raw).replace(/^Nonton\s+(?:Film|Movie|Serial|Drama|Anime)?\s*(?:Sub\s*Indo(?:nesia)?)?\s*/i, "").replace(/^Streaming\s+(?:Film|Movie|Anime)?\s*/i, "").replace(/^Lk21\s*/i, "").replace(/\((?:Episode|Eps?)\s*\d+\s*[-–—]\s*\d+[^)]*\)/gi, "").replace(/\bEpisode\s*\d+\b/gi, "").replace(/\b(?:Sub(?:title)?\s*Indo(?:nesia)?|Batch)\b/gi, "").replace(/\s*[-|/]\s*(?:LK21|NontonDrama|PusatFilm21?|IDLIX|LayarAsia|Otakudesu|Kuramanime).*$/i, "").replace(/\s*streaming\s*gratis$/i, "").replace(/\s+/g, " ").replace(/^[\s\-|/]+|[\s\-|/]+$/g, "").trim();
@@ -216,21 +223,25 @@ function pickSearchQueries(titles, maxCount = 4) {
     seen.add(key);
     out.push(clean);
   };
-  const latinTitles = (titles || []).filter((t) => /[a-zA-Z]/.test(String(t || "")));
-  for (const t of latinTitles) {
-    push(t);
-    if (/\b[a-zA-Z]{2,4}\s+[a-zA-Z]{2,4}\s+[a-zA-Z]{2,4}\b/.test(t)) {
-      push(t.replace(/\s+/g, ""));
+  const latinTitles = (titles || []).filter((t) => /[a-zA-Z]/.test(foldDiacritics(t)));
+  for (const rawTitle of latinTitles) {
+    const folded = foldDiacritics(rawTitle);
+    push(folded);
+    if (/shippuden/i.test(folded)) {
+      push(folded.replace(/shippuden/gi, "Shippuuden"));
+    }
+    if (/\b[a-zA-Z]{2,4}\s+[a-zA-Z]{2,4}\s+[a-zA-Z]{2,4}\b/.test(folded)) {
+      push(folded.replace(/\s+/g, ""));
     }
   }
   for (const t of titles || []) {
-    push(t);
+    push(foldDiacritics(t));
   }
   return out.slice(0, maxCount);
 }
 function normalizeTitle(title) {
   if (!title) return "";
-  return cleanIndoTitle(title).toLowerCase().replace(/\(\d{4}\)/g, " ").replace(/[.,!?;:()[\]{}"'`~_/-]+/g, " ").replace(/\b(season|bagian|part)\s*\d+\b/g, " ").replace(/\s+/g, " ").trim();
+  return foldDiacritics(cleanIndoTitle(title)).toLowerCase().replace(/\bshippuuden\b/g, "shippuden").replace(/\(\d{4}\)/g, " ").replace(/[.,!?;:()[\]{}"'`~_/-]+/g, " ").replace(/\b(season|bagian|part)\s*\d+\b/g, " ").replace(/\s+/g, " ").trim();
 }
 function extractYear(text) {
   const match = String(text || "").match(/\b(19\d{2}|20\d{2})\b/);
@@ -392,6 +403,10 @@ function resolveMediaMeta(id, mediaType = "movie") {
       for (const t of [title, ...latinAlt, originalTitle, ...otherAlt]) {
         if (t && !uniqueTitles.includes(t)) uniqueTitles.push(t);
       }
+      const seasons = Array.isArray(data.seasons) ? data.seasons.filter((s) => s && typeof s.season_number === "number" && s.season_number > 0).map((s) => ({
+        seasonNumber: s.season_number,
+        episodeCount: Number(s.episode_count) || 0
+      })).sort((a, b) => a.seasonNumber - b.seasonNumber) : [];
       return {
         tmdbId,
         imdbId: resolvedImdb,
@@ -403,7 +418,8 @@ function resolveMediaMeta(id, mediaType = "movie") {
         isAnime,
         isAnimation,
         originCountries,
-        originalLanguage: data.original_language || ""
+        originalLanguage: data.original_language || "",
+        seasons
       };
     } catch (_) {
       return imdbId ? yield fetchCinemetaFallback(imdbId, normalizedType) : null;
@@ -843,6 +859,55 @@ function extractXtwap(embedUrl, refererUrl) {
     }
   });
 }
+function extractMp4Upload(embedUrl, refererUrl) {
+  return __async(this, null, function* () {
+    var _a;
+    try {
+      const html = yield fetchText(embedUrl, {
+        headers: { Referer: refererUrl || "https://www.mp4upload.com/" }
+      });
+      if (/Video removed|File was deleted/i.test(html)) return [];
+      const unpacked = unpackPackedScript(html) || html;
+      const match = html.match(/<video[^>]+src=["'](https?:\/\/[^"']+\.mp4[^"']*)["']/i) || unpacked.match(/(?:player\.src|src)\s*\(?\s*\{?[^}]*src:\s*["'](https?:\/\/[^"']+\.mp4[^"']*)["']/i) || unpacked.match(/["'](https?:\/\/[^"']*mp4upload\.com[^"']*\/video\.mp4[^"']*)["']/i);
+      if (!match || !match[1]) return [];
+      const url = unescapeInlineUrl(match[1]);
+      const quality = parseQualityLabel(((_a = html.match(/<title>([^<]+)<\/title>/i)) == null ? void 0 : _a[1]) || "720p");
+      return [
+        {
+          url,
+          quality,
+          serverLabel: `MP4Upload ${quality}`,
+          headers: { Referer: "https://www.mp4upload.com/" },
+          subtitles: []
+        }
+      ];
+    } catch (_) {
+      return [];
+    }
+  });
+}
+function extractYourUpload(embedUrl, refererUrl) {
+  return __async(this, null, function* () {
+    try {
+      const html = yield fetchText(embedUrl, {
+        headers: { Referer: refererUrl || "https://www.yourupload.com/" }
+      });
+      const match = html.match(/file\s*:\s*["'](https?:\/\/[^"']+\.mp4[^"']*)["']/i) || html.match(/<meta[^>]+property=["']og:video["'][^>]+content=["'](https?:\/\/[^"']+)["']/i);
+      if (!match || !match[1]) return [];
+      return [
+        {
+          url: unescapeInlineUrl(match[1]),
+          quality: "480p",
+          serverLabel: "YourUpload MP4",
+          headers: { Referer: "https://www.yourupload.com/" },
+          subtitles: []
+        }
+      ];
+    } catch (_) {
+      return [];
+    }
+  });
+}
 function extractGoogleDriveUrl(url) {
   const str = String(url || "");
   const m = str.match(/drive\.google\.com\/file\/d\/([a-zA-Z0-9_-]+)/i) || str.match(/drive\.(?:usercontent\.)?google\.com\/(?:open|uc|download)\?[^#]*\bid=([a-zA-Z0-9_-]+)/i);
@@ -891,8 +956,15 @@ function extractGenericEmbed(embedUrl, refererUrl, labelHint = "") {
       const direct = extractPixelDrainUrl(url);
       return direct ? [{ url: direct, quality: parseQualityLabel(labelHint), serverLabel: "PixelDrain", headers: { Referer: url }, subtitles: [] }] : [];
     }
+    if (/mp4upload\.com/i.test(url)) {
+      return yield extractMp4Upload(url, refererUrl);
+    }
+    if (/yourupload\.com/i.test(url)) {
+      return yield extractYourUpload(url, refererUrl);
+    }
     if (/krakenfiles\.com/i.test(url)) {
-      const direct = yield extractKrakenFilesUrl(url);
+      const viewUrl = url.replace(/\/embed-video\//i, "/view/");
+      const direct = (yield extractKrakenFilesUrl(url)) || (viewUrl !== url ? yield extractKrakenFilesUrl(viewUrl) : null);
       return direct ? [{ url: direct, quality: parseQualityLabel(labelHint), serverLabel: "KrakenFiles", headers: { Referer: url }, subtitles: [] }] : [];
     }
     if (/drive\.google\.com\/file\/d\//i.test(url)) {

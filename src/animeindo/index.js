@@ -4,7 +4,7 @@
 
 import cheerio from 'cheerio-without-node-native';
 import { fetchText, normalizeUrl } from '../shared/http.js';
-import { resolveMediaMeta } from '../shared/tmdb.js';
+import { resolveMediaMeta, computeAbsoluteEpisode } from '../shared/tmdb.js';
 import { scoreCandidate, pickSearchQueries } from '../shared/titleMatch.js';
 import { extractGenericEmbed } from '../shared/extractors.js';
 import { finalizeNuvioStreams } from '../shared/streams.js';
@@ -89,7 +89,8 @@ async function getStreams(tmdbId, mediaType, season, episode) {
         const baseUrl = getBaseUrl();
         const sNum = Number(season || 1);
         const epNum = Number(episode || 1);
-        const baseTitles = pickSearchQueries(meta.titles || [meta.title], 4);
+        const absEpNum = computeAbsoluteEpisode(meta, sNum, epNum);
+        const baseTitles = pickSearchQueries(meta.titles || [meta.title], 5);
 
         const plans = [];
         for (const t of baseTitles) {
@@ -117,6 +118,9 @@ async function getStreams(tmdbId, mediaType, season, episode) {
                 for (const cand of candidates) {
                     let score = scoreCandidate(cand.title, plan.targets, meta.year, null);
                     if (meta.mediaType === 'tv') {
+                        if (/\bmovie\b|\bova\b/i.test(cand.title)) {
+                            score -= 0.35;
+                        }
                         if (sNum > 1) {
                             const seasonRe = new RegExp(`(?:season\\s*${sNum}|\\b${sNum}(?:nd|rd|th)\\s*season|\\bS${sNum}\\b)`, 'i');
                             if (seasonRe.test(cand.title)) score += 0.25;
@@ -138,7 +142,15 @@ async function getStreams(tmdbId, mediaType, season, episode) {
         let targetEpUrl = bestMatch.url;
         if (!/-episode-\d+/i.test(bestMatch.url)) {
             const animeHtml = await fetchText(bestMatch.url, { headers: { Referer: `${baseUrl}/` } });
-            const foundEp = findEpisodeUrl(animeHtml, epNum, baseUrl);
+            const isSeasonSpecific =
+                sNum > 1 &&
+                new RegExp(`(?:season\\s*${sNum}|\\b${sNum}(?:nd|rd|th)\\s*season|\\bS${sNum}\\b)`, 'i').test(
+                    bestMatch.title
+                );
+            const preferredEp = !isSeasonSpecific && absEpNum !== epNum ? absEpNum : epNum;
+            const foundEp =
+                findEpisodeUrl(animeHtml, preferredEp, baseUrl) ||
+                (preferredEp !== epNum ? findEpisodeUrl(animeHtml, epNum, baseUrl) : null);
             if (!foundEp) return [];
             targetEpUrl = foundEp;
         }
@@ -148,8 +160,13 @@ async function getStreams(tmdbId, mediaType, season, episode) {
         const targets = [];
         const seen = new Set();
 
-        const add = (url, label) => {
-            if (!url) return;
+        const add = (rawUrl, label) => {
+            if (!rawUrl) return;
+            let url = String(rawUrl).trim();
+            const yupMatch = url.match(/yup\.php\?url=(https?:\/\/.+)/i);
+            if (yupMatch && yupMatch[1]) {
+                url = yupMatch[1];
+            }
             const norm = normalizeUrl(url, baseUrl);
             if (!/^https?:\/\//i.test(norm) || seen.has(norm)) return;
             seen.add(norm);

@@ -507,6 +507,60 @@ export async function extractXtwap(embedUrl, refererUrl) {
     }
 }
 
+export async function extractMp4Upload(embedUrl, refererUrl) {
+    try {
+        const html = await fetchText(embedUrl, {
+            headers: { Referer: refererUrl || 'https://www.mp4upload.com/' }
+        });
+        if (/Video removed|File was deleted/i.test(html)) return [];
+
+        const unpacked = unpackPackedScript(html) || html;
+        const match =
+            html.match(/<video[^>]+src=["'](https?:\/\/[^"']+\.mp4[^"']*)["']/i) ||
+            unpacked.match(/(?:player\.src|src)\s*\(?\s*\{?[^}]*src:\s*["'](https?:\/\/[^"']+\.mp4[^"']*)["']/i) ||
+            unpacked.match(/["'](https?:\/\/[^"']*mp4upload\.com[^"']*\/video\.mp4[^"']*)["']/i);
+        if (!match || !match[1]) return [];
+
+        const url = unescapeInlineUrl(match[1]);
+        const quality = parseQualityLabel(html.match(/<title>([^<]+)<\/title>/i)?.[1] || '720p');
+        return [
+            {
+                url,
+                quality,
+                serverLabel: `MP4Upload ${quality}`,
+                headers: { Referer: 'https://www.mp4upload.com/' },
+                subtitles: []
+            }
+        ];
+    } catch (_) {
+        return [];
+    }
+}
+
+export async function extractYourUpload(embedUrl, refererUrl) {
+    try {
+        const html = await fetchText(embedUrl, {
+            headers: { Referer: refererUrl || 'https://www.yourupload.com/' }
+        });
+        const match =
+            html.match(/file\s*:\s*["'](https?:\/\/[^"']+\.mp4[^"']*)["']/i) ||
+            html.match(/<meta[^>]+property=["']og:video["'][^>]+content=["'](https?:\/\/[^"']+)["']/i);
+        if (!match || !match[1]) return [];
+
+        return [
+            {
+                url: unescapeInlineUrl(match[1]),
+                quality: '480p',
+                serverLabel: 'YourUpload MP4',
+                headers: { Referer: 'https://www.yourupload.com/' },
+                subtitles: []
+            }
+        ];
+    } catch (_) {
+        return [];
+    }
+}
+
 export function extractGoogleDriveUrl(url) {
     const str = String(url || '');
     const m =
@@ -562,8 +616,15 @@ export async function extractGenericEmbed(embedUrl, refererUrl, labelHint = '') 
             ? [{ url: direct, quality: parseQualityLabel(labelHint), serverLabel: 'PixelDrain', headers: { Referer: url }, subtitles: [] }]
             : [];
     }
+    if (/mp4upload\.com/i.test(url)) {
+        return await extractMp4Upload(url, refererUrl);
+    }
+    if (/yourupload\.com/i.test(url)) {
+        return await extractYourUpload(url, refererUrl);
+    }
     if (/krakenfiles\.com/i.test(url)) {
-        const direct = await extractKrakenFilesUrl(url);
+        const viewUrl = url.replace(/\/embed-video\//i, '/view/');
+        const direct = (await extractKrakenFilesUrl(url)) || (viewUrl !== url ? await extractKrakenFilesUrl(viewUrl) : null);
         return direct
             ? [{ url: direct, quality: parseQualityLabel(labelHint), serverLabel: 'KrakenFiles', headers: { Referer: url }, subtitles: [] }]
             : [];

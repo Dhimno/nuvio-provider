@@ -5,8 +5,8 @@
 
 import cheerio from 'cheerio-without-node-native';
 import { fetchText, normalizeUrl } from './http.js';
-import { resolveMediaMeta } from './tmdb.js';
-import { scoreCandidate, parseQualityLabel, pickSearchQueries } from './titleMatch.js';
+import { resolveMediaMeta, computeAbsoluteEpisode } from './tmdb.js';
+import { scoreCandidate, parseQualityLabel, pickSearchQueries, foldDiacritics } from './titleMatch.js';
 import { decodeBase64String } from './subtitles.js';
 import { extractGenericEmbed } from './extractors.js';
 import { finalizeNuvioStreams } from './streams.js';
@@ -133,10 +133,23 @@ function collectEpisodeTargets(epHtml, baseUrl) {
         add($(el).attr('data-litespeed-src') || $(el).attr('src'), 'Player');
     });
 
+    const pembedDefault = $('#pembed').attr('data-default');
+    if (pembedDefault) {
+        const url = extractIframeFromMaybeBase64(pembedDefault, baseUrl);
+        if (url) add(url, 'Default');
+    }
+
     $('select.mirror option').each((_, el) => {
         const val = $(el).attr('value');
         const label = $(el).text().trim();
         const url = extractIframeFromMaybeBase64(val, baseUrl);
+        if (url) add(url, label);
+    });
+
+    $('[data-em], [data-content]').each((_, el) => {
+        const raw = $(el).attr('data-em') || $(el).attr('data-content');
+        const label = $(el).text().trim();
+        const url = extractIframeFromMaybeBase64(raw, baseUrl);
         if (url) add(url, label);
     });
 
@@ -166,8 +179,15 @@ function collectEpisodeTargets(epHtml, baseUrl) {
     return targets;
 }
 
+function slugifyTitle(title) {
+    return foldDiacritics(title)
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-+|-+$/g, '');
+}
+
 export async function runAnimeStreamProvider(
-    { providerName, defaultUrl, requireAnimation = true, minScore = 0.62 },
+    { providerName, defaultUrl, requireAnimation = true, minScore = 0.62, tryDirectSlug = false },
     tmdbId,
     mediaType,
     season,
@@ -181,7 +201,8 @@ export async function runAnimeStreamProvider(
         const baseUrl = resolveBaseUrl(defaultUrl);
         const sNum = Number(season || 1);
         const epNum = Number(episode || 1);
-        const baseTitles = pickSearchQueries(meta.titles || [meta.title], 4);
+        const absEpNum = computeAbsoluteEpisode(meta, sNum, epNum);
+        const baseTitles = pickSearchQueries(meta.titles || [meta.title], 5);
 
         const plans = [];
         for (const t of baseTitles) {
@@ -203,6 +224,9 @@ export async function runAnimeStreamProvider(
                 for (const cand of candidates) {
                     let score = scoreCandidate(cand.title, plan.targets, meta.year, null);
                     if (meta.mediaType === 'tv') {
+                        if (/\bmovie\b|\bova\b/i.test(cand.title)) {
+                            score -= 0.35;
+                        }
                         if (sNum > 1) {
                             const seasonRe = new RegExp(`(?:season\\s*${sNum}|\\b${sNum}(?:nd|rd|th)\\s*season|\\bS${sNum}\\b)`, 'i');
                             if (seasonRe.test(cand.title)) score += 0.25;
@@ -219,12 +243,42 @@ export async function runAnimeStreamProvider(
             if (bestScore >= 0.88) break;
         }
 
+        // Direct slug fallback (useful for long-running shows like Detective Conan where movies crowd page 1 of search)
+        let preloadedSeriesHtml = null;
+        if (tryDirectSlug && bestScore < 0.85) {
+            const triedSlugs = new Set();
+            for (const t of baseTitles.slice(0, 3)) {
+                const slug = slugifyTitle(t);
+                if (!slug || triedSlugs.has(slug)) continue;
+                triedSlugs.add(slug);
+                const candidateUrl = `${baseUrl}/anime/${slug}/`;
+                try {
+                    const html = await fetchText(candidateUrl, { headers: { Referer: `${baseUrl}/` } });
+                    if (html && /episode-\d+/i.test(html)) {
+                        bestMatch = { title: t, url: candidateUrl };
+                        bestScore = 0.95;
+                        preloadedSeriesHtml = html;
+                        break;
+                    }
+                } catch (_) {}
+            }
+        }
+
         if (!bestMatch || bestScore < minScore) return [];
 
         let targetEpUrl = bestMatch.url;
         if (!/episode-\d+/i.test(bestMatch.url)) {
-            const seriesHtml = await fetchText(bestMatch.url, { headers: { Referer: `${baseUrl}/` } });
-            const foundEp = findAnimeStreamEpisodeUrl(seriesHtml, epNum, baseUrl);
+            const seriesHtml =
+                preloadedSeriesHtml || (await fetchText(bestMatch.url, { headers: { Referer: `${baseUrl}/` } }));
+            const isSeasonSpecific =
+                sNum > 1 &&
+                new RegExp(`(?:season\\s*${sNum}|\\b${sNum}(?:nd|rd|th)\\s*season|\\bS${sNum}\\b)`, 'i').test(
+                    bestMatch.title
+                );
+            const preferredEp = !isSeasonSpecific && absEpNum !== epNum ? absEpNum : epNum;
+            const foundEp =
+                findAnimeStreamEpisodeUrl(seriesHtml, preferredEp, baseUrl) ||
+                (preferredEp !== epNum ? findAnimeStreamEpisodeUrl(seriesHtml, epNum, baseUrl) : null);
             if (foundEp) {
                 targetEpUrl = foundEp;
             } else if (meta.mediaType === 'tv') {
