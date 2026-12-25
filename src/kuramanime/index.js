@@ -9,7 +9,7 @@ import { scoreCandidate, parseQualityLabel, pickSearchQueries } from '../shared/
 import { finalizeNuvioStreams } from '../shared/streams.js';
 import { buildCommonSettings, getSettings } from '../shared/settings.js';
 
-const DEFAULT_BASE_URL = 'https://v20.kuramanime.ing';
+const DEFAULT_BASE_URL = 'https://v21.kuramanime.bet';
 const KURAMA_AUTH_VALUE = 'kJuHHkaqcBFXiGMHQf6bJw8YAyDcwGD8Ur';
 
 function getBaseUrl() {

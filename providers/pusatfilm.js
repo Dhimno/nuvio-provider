@@ -84,9 +84,20 @@ function fetchRaw(_0) {
       "User-Agent": DEFAULT_USER_AGENT,
       "Accept-Language": "id-ID,id;q=0.9,en-US;q=0.8,en;q=0.7"
     }, options.headers || {});
-    return fetch(url, __spreadProps(__spreadValues({}, options), {
-      headers
-    }));
+    const timeoutMs = typeof options.timeoutMs === "number" ? options.timeoutMs : 15e3;
+    const fetchOpts = __spreadProps(__spreadValues({}, options), { headers });
+    delete fetchOpts.timeoutMs;
+    if (!fetchOpts.signal && timeoutMs > 0 && typeof AbortController !== "undefined") {
+      const controller = new AbortController();
+      fetchOpts.signal = controller.signal;
+      const timer = setTimeout(() => controller.abort(), timeoutMs);
+      try {
+        return yield fetch(url, fetchOpts);
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+    return fetch(url, fetchOpts);
   });
 }
 function fetchText(_0) {
@@ -600,7 +611,7 @@ function finalizeNuvioStreams(_0, _1, _2, _3) {
 }
 
 // src/pusatfilm/index.js
-var DEFAULT_BASE_URL = "https://new1.pusatfilm21info.com";
+var DEFAULT_BASE_URL = "https://new3.pusatfilm21info.com";
 function getBaseUrl() {
   const settings = getSettings();
   const custom = settings.baseUrl && String(settings.baseUrl).trim();

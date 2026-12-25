@@ -22,6 +22,15 @@ Koleksi provider webstream **Bahasa Indonesia (Sub Indo)** untuk aplikasi **Nuvi
 | **IDLIX** (`idlix`) | Film & Serial TV | Mirror dinamis (`idlixian.com`) → Majorplay HLS | Soft Sub ID (IDLIX Redeem & OpenSubtitles v3) |
 | **Kuramanime** (`kuramanime`) | Anime TV & Movie | KuramaDrive MP4 (`360p`–`720p`+) | Hardsub Bahasa Indonesia |
 | **Otakudesu** (`otakudesu`) | Anime TV & Movie | DesuStream → PixelDrain & KrakenFiles MP4 | Hardsub Bahasa Indonesia |
+| **Samehadaku** (`samehadaku`) | Anime TV & Movie | Blogger Direct MP4 (`googlevideo`) + PixelDrain MP4 (`samehadaku.li`) | Hardsub Bahasa Indonesia |
+| **Oploverz** (`oploverz`) | Anime TV & Movie | Blogger Direct MP4 + PixelDrain MP4 | Hardsub Bahasa Indonesia |
+| **AnimeIndo** (`animeindo`) | Anime TV & Movie | B-Tube / Blogger Direct MP4 | Hardsub Bahasa Indonesia |
+| **Sokuja** (`sokuja`) | Anime TV & Movie | Direct MP4 (`480p`–`1080p`) | Hardsub Bahasa Indonesia |
+| **Anichin** (`anichin`) | Donghua & Anime | DTube HLS, Dailymotion HLS, OK.ru, Abyss MP4 | Hardsub Bahasa Indonesia |
+| **Donghub** (`donghub`) | Donghua & Anime | Dailymotion HLS, DTube HLS, Morencius HLS | Hardsub Bahasa Indonesia |
+| **CA3D** (`ca3d`) | Donghua 3D & Anime | Dailymotion HLS, DTube HLS, OK.ru, Google Drive | Hardsub Bahasa Indonesia |
+| **YunshanID** (`yunshanid`) | Donghua | Direct CDN Stream + Google Drive (`1080p`) | Hardsub Bahasa Indonesia |
+| **TokusatsuIndo** (`tokusatsuindo`) | Tokusatsu (Kamen Rider, Sentai, Ultraman) | Direct MP4 Proxy + Google Drive | Hardsub Bahasa Indonesia |
 
 ---
 
@@ -35,7 +44,7 @@ Koleksi provider webstream **Bahasa Indonesia (Sub Indo)** untuk aplikasi **Nuvi
    ```text
    https://raw.githubusercontent.com/Dhimno/nuvio-provider/main/manifest.json
    ```
-4. Tekan **Refresh / Save**, lalu aktifkan provider yang ingin digunakan (`LK21`, `PusatFilm21`, `LayarAsia`, `IDLIX`, `Kuramanime`, `Otakudesu`).
+4. Tekan **Refresh / Save**, lalu aktifkan provider yang ingin digunakan (Film & Series, Drama Asia, Anime, Donghua, atau Tokusatsu).
 5. Buka film, serial, drama Asia, atau anime apa saja — stream ber-subtitle Indonesia akan langsung muncul.
 
 > **Tips Subtitle Indonesia:** Jika player Nuvio belum otomatis memilih subtitle Indonesia, buka ikon **Subtitle (CC)** di player dan pilih track **Indonesian** (atau atur *Preferred Subtitle Language* ke **Indonesian** di **Settings → Playback**).

@@ -217,8 +217,19 @@ export async function runMuviProProvider({ providerName, defaultUrl, cloudxKey =
                 if (!wantSeries && cand.isSeries) continue;
 
                 let score = scoreCandidate(cand.title, targetTitles, meta.year, cand.year);
-                if (wantSeries && new RegExp(`Season\\s*${sNum}\\b`, 'i').test(cand.title)) {
-                    score += 0.25;
+                if (wantSeries) {
+                    if (new RegExp(`Season\\s*${sNum}\\b`, 'i').test(cand.title)) {
+                        score += 0.25;
+                    }
+                    if (cand.url.includes('/tv/')) {
+                        score += 0.12;
+                    } else if (cand.url.includes('/eps/')) {
+                        const epNum = Number(episode || 1);
+                        const matchEp =
+                            new RegExp(`episode[\\s-]*0?${epNum}(?:\\b|[^0-9])`, 'i').test(cand.url) ||
+                            new RegExp(`Episode\\s*0?${epNum}\\b`, 'i').test(cand.title);
+                        score += matchEp ? 0.2 : -0.15;
+                    }
                 }
                 if (score > bestScore) {
                     bestScore = score;
@@ -231,7 +242,7 @@ export async function runMuviProProvider({ providerName, defaultUrl, cloudxKey =
         if (!bestMatch || bestScore < 0.55) return [];
 
         let targetUrl = bestMatch.url;
-        if (wantSeries) {
+        if (wantSeries && !bestMatch.url.includes('/eps/')) {
             const seriesHtml = await fetchText(bestMatch.url, { headers: { Referer: `${baseUrl}/` } });
             const epUrl = findEpisodeUrl(seriesHtml, season, episode, baseUrl);
             if (!epUrl) return [];

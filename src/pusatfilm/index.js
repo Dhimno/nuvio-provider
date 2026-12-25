@@ -10,7 +10,7 @@ import { extractKotakAjaib, extractAbyss } from '../shared/extractors.js';
 import { finalizeNuvioStreams } from '../shared/streams.js';
 import { buildCommonSettings, getSettings } from '../shared/settings.js';
 
-const DEFAULT_BASE_URL = 'https://new1.pusatfilm21info.com';
+const DEFAULT_BASE_URL = 'https://new3.pusatfilm21info.com';
 
 function getBaseUrl() {
     const settings = getSettings();

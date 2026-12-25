@@ -28,10 +28,22 @@ export async function fetchRaw(url, options = {}) {
         'Accept-Language': 'id-ID,id;q=0.9,en-US;q=0.8,en;q=0.7',
         ...(options.headers || {})
     };
-    return fetch(url, {
-        ...options,
-        headers
-    });
+    const timeoutMs = typeof options.timeoutMs === 'number' ? options.timeoutMs : 15000;
+    const fetchOpts = { ...options, headers };
+    delete fetchOpts.timeoutMs;
+
+    if (!fetchOpts.signal && timeoutMs > 0 && typeof AbortController !== 'undefined') {
+        const controller = new AbortController();
+        fetchOpts.signal = controller.signal;
+        const timer = setTimeout(() => controller.abort(), timeoutMs);
+        try {
+            return await fetch(url, fetchOpts);
+        } finally {
+            clearTimeout(timer);
+        }
+    }
+
+    return fetch(url, fetchOpts);
 }
 
 export async function fetchText(url, options = {}) {

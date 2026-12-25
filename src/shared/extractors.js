@@ -314,3 +314,269 @@ export async function extractPackedEmbed(embedUrl, refererUrl, labelPrefix = 'St
         return [];
     }
 }
+
+function unescapeInlineUrl(raw) {
+    return String(raw || '')
+        .replace(/\\u003d/gi, '=')
+        .replace(/\\u0026/gi, '&')
+        .replace(/\\u002f/gi, '/')
+        .replace(/\\\//g, '/')
+        .replace(/&amp;/gi, '&')
+        .replace(/&quot;/gi, '"')
+        .trim();
+}
+
+function mapItagQuality(url) {
+    const m = String(url || '').match(/[?&]itag=(\d+)/);
+    const itag = m ? m[1] : '';
+    if (itag === '37' || itag === '137' || itag === '299') return '1080p';
+    if (itag === '22' || itag === '136' || itag === '298') return '720p';
+    if (itag === '59' || itag === '78' || itag === '135') return '480p';
+    if (itag === '18' || itag === '134') return '360p';
+    return '720p';
+}
+
+export async function extractBlogger(embedUrl, refererUrl) {
+    try {
+        const html = await fetchText(embedUrl, {
+            headers: { Referer: refererUrl || 'https://www.blogger.com/' }
+        });
+        const matches = [...html.matchAll(/https?:(?:\\\/|\/){2}[^"'\s<>\\]*googlevideo\.com\/videoplayback[^"'\s<>]*/gi)];
+        const seen = new Set();
+        const streams = [];
+
+        for (const m of matches) {
+            const cleaned = unescapeInlineUrl(m[0]).replace(/\\+$/, '');
+            if (!/^https?:\/\//i.test(cleaned) || seen.has(cleaned)) continue;
+            seen.add(cleaned);
+            const quality = mapItagQuality(cleaned);
+            streams.push({
+                url: cleaned,
+                quality,
+                serverLabel: `Blogger ${quality}`,
+                headers: { Referer: 'https://www.blogger.com/' },
+                subtitles: []
+            });
+        }
+        return streams;
+    } catch (_) {
+        return [];
+    }
+}
+
+export async function extractDailymotion(embedUrl) {
+    try {
+        const str = String(embedUrl || '');
+        const match =
+            str.match(/(?:dailymotion\.com\/(?:video\/|embed\/video\/|player\/[^?]+\.html\?video=)|dai\.ly\/|geo\.dailymotion\.com\/player\/[^?]+\.html\?video=)([a-zA-Z0-9]+)/i) ||
+            str.match(/[?&]video=([a-zA-Z0-9]{6,25})/i);
+        if (!match || !match[1]) return [];
+        const videoId = match[1];
+
+        const json = await fetchJson(`https://www.dailymotion.com/player/metadata/video/${videoId}`, {
+            headers: {
+                Referer: 'https://geo.dailymotion.com/',
+                Origin: 'https://geo.dailymotion.com'
+            }
+        });
+        const qualities = (json && json.qualities) || {};
+        const streams = [];
+        const seen = new Set();
+
+        for (const qKey of Object.keys(qualities)) {
+            const entries = Array.isArray(qualities[qKey]) ? qualities[qKey] : [];
+            for (const item of entries) {
+                if (!item || !item.url || seen.has(item.url)) continue;
+                if (!/mpegurl|mp4/i.test(item.type || '') && !/\.(m3u8|mp4)/i.test(item.url)) continue;
+                seen.add(item.url);
+                streams.push({
+                    url: item.url,
+                    quality: qKey === 'auto' ? '1080p' : parseQualityLabel(qKey),
+                    serverLabel: qKey === 'auto' ? 'Dailymotion HLS' : `Dailymotion ${qKey}p`,
+                    headers: {
+                        Referer: 'https://geo.dailymotion.com/',
+                        Origin: 'https://geo.dailymotion.com'
+                    },
+                    subtitles: []
+                });
+            }
+        }
+        return streams;
+    } catch (_) {
+        return [];
+    }
+}
+
+export function extractDTube(embedUrl) {
+    const match = String(embedUrl || '').match(/play\.d\.tube\/?\?[^#]*\bv=([a-zA-Z0-9-]+)/i);
+    if (!match || !match[1]) return [];
+    return [
+        {
+            url: `https://nas1.d.tube/videos/${match[1]}/master.m3u8`,
+            quality: '1080p',
+            serverLabel: 'DTube HLS',
+            headers: { Referer: 'https://play.d.tube/' },
+            subtitles: []
+        }
+    ];
+}
+
+export async function extractOkRu(embedUrl, refererUrl) {
+    try {
+        const idMatch = String(embedUrl || '').match(/ok\.ru\/(?:videoembed|video)\/(\d+)/i);
+        if (!idMatch) return [];
+        const target = `https://ok.ru/videoembed/${idMatch[1]}`;
+        const html = await fetchText(target, {
+            headers: { Referer: refererUrl || 'https://ok.ru/' }
+        });
+
+        const optMatch = html.match(/data-options="([^"]+)"/i);
+        if (!optMatch || !optMatch[1]) return [];
+
+        const decoded = optMatch[1]
+            .replace(/&quot;/g, '"')
+            .replace(/&amp;/g, '&')
+            .replace(/&#39;/g, "'");
+        const outer = JSON.parse(decoded);
+        const metaStr = outer && outer.flashvars && outer.flashvars.metadata;
+        const meta = typeof metaStr === 'string' ? JSON.parse(metaStr) : metaStr;
+        if (!meta) return [];
+
+        const streams = [];
+        const hlsUrl = meta.hlsManifestUrl || meta.ondemandHls || meta.hlsMasterPlaylistUrl;
+        if (hlsUrl && /^https?:\/\//i.test(hlsUrl)) {
+            streams.push({
+                url: hlsUrl,
+                quality: '1080p',
+                serverLabel: 'OK.ru HLS',
+                headers: { Referer: 'https://ok.ru/' },
+                subtitles: []
+            });
+        }
+
+        const qualityMap = { full: '1080p', hd: '720p', sd: '480p', low: '360p', lowest: '240p', mobile: '144p' };
+        const videos = Array.isArray(meta.videos) ? meta.videos : [];
+        for (const v of videos) {
+            if (!v || !v.url || !/^https?:\/\//i.test(v.url)) continue;
+            const q = qualityMap[String(v.name || '').toLowerCase()] || parseQualityLabel(v.name || '');
+            streams.push({
+                url: v.url,
+                quality: q,
+                serverLabel: `OK.ru ${q}`,
+                headers: { Referer: 'https://ok.ru/' },
+                subtitles: []
+            });
+        }
+
+        return streams;
+    } catch (_) {
+        return [];
+    }
+}
+
+export async function extractXtwap(embedUrl, refererUrl) {
+    try {
+        const html = await fetchText(embedUrl, {
+            headers: { Referer: refererUrl || extractOrigin(embedUrl) + '/' }
+        });
+        const srcMatches = [
+            ...html.matchAll(/<source[^>]+src=["']([^"']+)["']/gi),
+            ...html.matchAll(/["'](https?:\/\/[^"']+(?:\.mp4|\.m3u8|videoplayback)[^"']*)["']/gi)
+        ];
+        const seen = new Set();
+        const streams = [];
+        const origin = extractOrigin(embedUrl);
+
+        for (const m of srcMatches) {
+            const url = unescapeInlineUrl(m[1]);
+            if (!/^https?:\/\//i.test(url) || seen.has(url)) continue;
+            if (/vjs\.zencdn|video\.js/i.test(url)) continue;
+            seen.add(url);
+            const quality = /googlevideo\.com/i.test(url) ? mapItagQuality(url) : '720p';
+            streams.push({
+                url,
+                quality,
+                serverLabel: /googlevideo\.com/i.test(url) ? `B-Tube ${quality}` : 'Direct MP4',
+                headers: { Referer: /googlevideo\.com/i.test(url) ? 'https://www.blogger.com/' : `${origin}/` },
+                subtitles: []
+            });
+        }
+        return streams;
+    } catch (_) {
+        return [];
+    }
+}
+
+export function extractGoogleDriveUrl(url) {
+    const str = String(url || '');
+    const m =
+        str.match(/drive\.google\.com\/file\/d\/([a-zA-Z0-9_-]+)/i) ||
+        str.match(/drive\.(?:usercontent\.)?google\.com\/(?:open|uc|download)\?[^#]*\bid=([a-zA-Z0-9_-]+)/i);
+    if (!m || !m[1]) return null;
+    return `https://drive.usercontent.google.com/download?id=${m[1]}&export=download&confirm=t`;
+}
+
+const GENERIC_PACKED_RE =
+    /dingtezuni|movearnpre|dintezuvio|mivalyo|ryderjet|morencius|bingezove|smoothpre|hglink|ghbrisk|dhcplay|streamwish|playerwish|nuvorel|rubyvidhub|vidhide|filemoon|streamruby/i;
+
+export async function extractGenericEmbed(embedUrl, refererUrl, labelHint = '') {
+    const url = String(embedUrl || '').trim();
+    if (!url || !/^https?:\/\//i.test(url)) return [];
+
+    if (/\.(mp4|m3u8|mkv|webm)(\?|$)/i.test(url) && !/\.html?\?/i.test(url)) {
+        return [
+            {
+                url,
+                quality: parseQualityLabel(labelHint || url),
+                serverLabel: labelHint || 'Direct',
+                headers: refererUrl ? { Referer: refererUrl } : {},
+                subtitles: []
+            }
+        ];
+    }
+    if (/blogger\.com\/video\.g/i.test(url)) {
+        return await extractBlogger(url, refererUrl);
+    }
+    if (/dailymotion\.com|dai\.ly|nunadrama\.sbs\/index\.php\?video=/i.test(url)) {
+        return await extractDailymotion(url);
+    }
+    if (/play\.d\.tube/i.test(url)) {
+        return extractDTube(url);
+    }
+    if (/ok\.ru\/(?:videoembed|video)\//i.test(url)) {
+        return await extractOkRu(url, refererUrl);
+    }
+    if (/xtwap\.top/i.test(url)) {
+        return await extractXtwap(url, refererUrl);
+    }
+    if (/abyssplayer|playhydrax|hydrax|abyss\.to/i.test(url)) {
+        const res = await extractAbyss(url, refererUrl);
+        return res.streams || [];
+    }
+    if (/byse/i.test(url)) {
+        return await extractByse(url);
+    }
+    if (/pixeldrain\.com\/u\//i.test(url)) {
+        const direct = extractPixelDrainUrl(url);
+        return direct
+            ? [{ url: direct, quality: parseQualityLabel(labelHint), serverLabel: 'PixelDrain', headers: { Referer: url }, subtitles: [] }]
+            : [];
+    }
+    if (/krakenfiles\.com/i.test(url)) {
+        const direct = await extractKrakenFilesUrl(url);
+        return direct
+            ? [{ url: direct, quality: parseQualityLabel(labelHint), serverLabel: 'KrakenFiles', headers: { Referer: url }, subtitles: [] }]
+            : [];
+    }
+    if (/drive\.google\.com\/file\/d\//i.test(url)) {
+        const direct = extractGoogleDriveUrl(url);
+        return direct
+            ? [{ url: direct, quality: parseQualityLabel(labelHint || '720p'), serverLabel: 'Google Drive', headers: {}, subtitles: [] }]
+            : [];
+    }
+    if (GENERIC_PACKED_RE.test(url)) {
+        const hostMatch = url.match(/^https?:\/\/(?:[^.]+\.)?([^./]+)\./i);
+        return await extractPackedEmbed(url, refererUrl, labelHint || (hostMatch ? hostMatch[1] : 'Embed'));
+    }
+    return [];
+}

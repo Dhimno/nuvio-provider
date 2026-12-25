@@ -88,9 +88,20 @@ function fetchRaw(_0) {
       "User-Agent": DEFAULT_USER_AGENT,
       "Accept-Language": "id-ID,id;q=0.9,en-US;q=0.8,en;q=0.7"
     }, options.headers || {});
-    return fetch(url, __spreadProps(__spreadValues({}, options), {
-      headers
-    }));
+    const timeoutMs = typeof options.timeoutMs === "number" ? options.timeoutMs : 15e3;
+    const fetchOpts = __spreadProps(__spreadValues({}, options), { headers });
+    delete fetchOpts.timeoutMs;
+    if (!fetchOpts.signal && timeoutMs > 0 && typeof AbortController !== "undefined") {
+      const controller = new AbortController();
+      fetchOpts.signal = controller.signal;
+      const timer = setTimeout(() => controller.abort(), timeoutMs);
+      try {
+        return yield fetch(url, fetchOpts);
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+    return fetch(url, fetchOpts);
   });
 }
 function fetchText(_0) {
@@ -821,8 +832,17 @@ function runMuviProProvider(_0, _1, _2, _3, _4) {
           if (wantSeries && !cand.isSeries && !/\bSeason\b/i.test(cand.title)) continue;
           if (!wantSeries && cand.isSeries) continue;
           let score = scoreCandidate(cand.title, targetTitles, meta.year, cand.year);
-          if (wantSeries && new RegExp(`Season\\s*${sNum}\\b`, "i").test(cand.title)) {
-            score += 0.25;
+          if (wantSeries) {
+            if (new RegExp(`Season\\s*${sNum}\\b`, "i").test(cand.title)) {
+              score += 0.25;
+            }
+            if (cand.url.includes("/tv/")) {
+              score += 0.12;
+            } else if (cand.url.includes("/eps/")) {
+              const epNum = Number(episode || 1);
+              const matchEp = new RegExp(`episode[\\s-]*0?${epNum}(?:\\b|[^0-9])`, "i").test(cand.url) || new RegExp(`Episode\\s*0?${epNum}\\b`, "i").test(cand.title);
+              score += matchEp ? 0.2 : -0.15;
+            }
           }
           if (score > bestScore) {
             bestScore = score;
@@ -833,7 +853,7 @@ function runMuviProProvider(_0, _1, _2, _3, _4) {
       }
       if (!bestMatch || bestScore < 0.55) return [];
       let targetUrl = bestMatch.url;
-      if (wantSeries) {
+      if (wantSeries && !bestMatch.url.includes("/eps/")) {
         const seriesHtml = yield fetchText(bestMatch.url, { headers: { Referer: `${baseUrl}/` } });
         const epUrl = findEpisodeUrl(seriesHtml, season, episode, baseUrl);
         if (!epUrl) return [];
