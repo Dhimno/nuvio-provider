@@ -88,7 +88,7 @@ function fetchRaw(_0) {
       "User-Agent": DEFAULT_USER_AGENT,
       "Accept-Language": "id-ID,id;q=0.9,en-US;q=0.8,en;q=0.7"
     }, options.headers || {});
-    const timeoutMs = typeof options.timeoutMs === "number" ? options.timeoutMs : 15e3;
+    const timeoutMs = typeof options.timeoutMs === "number" ? options.timeoutMs : 7e3;
     const fetchOpts = __spreadProps(__spreadValues({}, options), { headers });
     delete fetchOpts.timeoutMs;
     if (!fetchOpts.signal && timeoutMs > 0 && typeof AbortController !== "undefined") {
@@ -136,17 +136,6 @@ function fetchJson(_0) {
     } catch (_) {
       return null;
     }
-  });
-}
-function postJson(_0, _1) {
-  return __async(this, arguments, function* (url, payload, headers = {}) {
-    return fetchJson(url, {
-      method: "POST",
-      headers: __spreadValues({
-        "Content-Type": "application/json"
-      }, headers),
-      body: typeof payload === "string" ? payload : JSON.stringify(payload)
-    });
   });
 }
 
@@ -211,6 +200,33 @@ function foldDiacritics(str) {
 function cleanIndoTitle(raw) {
   if (!raw) return "";
   return String(raw).replace(/^Nonton\s+(?:Film|Movie|Serial|Drama|Anime)?\s*(?:Sub\s*Indo(?:nesia)?)?\s*/i, "").replace(/^Streaming\s+(?:Film|Movie|Anime)?\s*/i, "").replace(/^Lk21\s*/i, "").replace(/\((?:Episode|Eps?)\s*\d+\s*[-–—]\s*\d+[^)]*\)/gi, "").replace(/\bEpisode\s*\d+\b/gi, "").replace(/\b(?:Sub(?:title)?\s*Indo(?:nesia)?|Batch)\b/gi, "").replace(/\s*[-|/]\s*(?:LK21|NontonDrama|PusatFilm21?|IDLIX|LayarAsia|Otakudesu|Kuramanime).*$/i, "").replace(/\s*streaming\s*gratis$/i, "").replace(/\s+/g, " ").replace(/^[\s\-|/]+|[\s\-|/]+$/g, "").trim();
+}
+function pickSearchQueries(titles, maxCount = 4) {
+  const out = [];
+  const seen = /* @__PURE__ */ new Set();
+  const push = (val) => {
+    const clean = String(val || "").trim();
+    if (!clean) return;
+    const key = clean.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push(clean);
+  };
+  const latinTitles = (titles || []).filter((t) => /[a-zA-Z]/.test(foldDiacritics(t)));
+  for (const rawTitle of latinTitles) {
+    const folded = foldDiacritics(rawTitle);
+    push(folded);
+    if (/shippuden/i.test(folded)) {
+      push(folded.replace(/shippuden/gi, "Shippuuden"));
+    }
+    if (/\b[a-zA-Z]{2,4}\s+[a-zA-Z]{2,4}\s+[a-zA-Z]{2,4}\b/.test(folded)) {
+      push(folded.replace(/\s+/g, ""));
+    }
+  }
+  for (const t of titles || []) {
+    push(foldDiacritics(t));
+  }
+  return out.slice(0, maxCount);
 }
 function normalizeTitle(title) {
   if (!title) return "";
@@ -281,6 +297,8 @@ function qualityRank(qualityLabel) {
 
 // src/shared/tmdb.js
 var DEFAULT_TMDB_API_KEY = "68e094699525b18a70bab2f86b1fa706";
+var metaCache = /* @__PURE__ */ new Map();
+var META_CACHE_TTL_MS = 10 * 60 * 1e3;
 function resolveApiKey() {
   const settings = getSettings();
   if (settings.tmdbApiKey && String(settings.tmdbApiKey).trim()) {
@@ -335,6 +353,11 @@ function resolveMediaMeta(id, mediaType = "movie") {
     const apiKey = resolveApiKey();
     const rawId = String(id || "").trim();
     if (!rawId) return null;
+    const cacheKey = `${mediaType}:${rawId}`;
+    const cached = metaCache.get(cacheKey);
+    if (cached && Date.now() - cached.at < META_CACHE_TTL_MS) {
+      return cached.value;
+    }
     let tmdbId = rawId;
     let normalizedType = mediaType === "series" || mediaType === "tv" ? "tv" : "movie";
     let imdbId = null;
@@ -355,7 +378,7 @@ function resolveMediaMeta(id, mediaType = "movie") {
     const endpoint = normalizedType === "tv" ? "tv" : "movie";
     const detailUrl = `https://api.themoviedb.org/3/${endpoint}/${encodeURIComponent(tmdbId)}?api_key=${apiKey}&append_to_response=external_ids,alternative_titles`;
     try {
-      const data = yield fetchJson(detailUrl);
+      const data = yield fetchJson(detailUrl, { timeoutMs: 5e3 });
       if (!data || !data.title && !data.name) {
         return imdbId ? yield fetchCinemetaFallback(imdbId, normalizedType) : null;
       }
@@ -380,7 +403,7 @@ function resolveMediaMeta(id, mediaType = "movie") {
         seasonNumber: s.season_number,
         episodeCount: Number(s.episode_count) || 0
       })).sort((a, b) => a.seasonNumber - b.seasonNumber) : [];
-      return {
+      const result = {
         tmdbId,
         imdbId: resolvedImdb,
         mediaType: normalizedType,
@@ -394,6 +417,8 @@ function resolveMediaMeta(id, mediaType = "movie") {
         originalLanguage: data.original_language || "",
         seasons
       };
+      metaCache.set(cacheKey, { at: Date.now(), value: result });
+      return result;
     } catch (_) {
       return imdbId ? yield fetchCinemetaFallback(imdbId, normalizedType) : null;
     }
@@ -449,6 +474,8 @@ function extractAbyssSubtitles(encPayload, sourceLabel = "Abyss") {
     return [];
   }
 }
+var openSubCache = /* @__PURE__ */ new Map();
+var SUB_CACHE_TTL_MS = 10 * 60 * 1e3;
 function fetchOpenSubtitlesIndo(imdbId, mediaType = "movie", season = null, episode = null) {
   return __async(this, null, function* () {
     const settings = getSettings();
@@ -456,15 +483,20 @@ function fetchOpenSubtitlesIndo(imdbId, mediaType = "movie", season = null, epis
     if (!imdbId || !String(imdbId).startsWith("tt")) return [];
     const stremioType = mediaType === "tv" || mediaType === "series" ? "series" : "movie";
     const contentId = stremioType === "series" && season && episode ? `${imdbId}:${season}:${episode}` : imdbId;
+    const cacheKey = `${stremioType}:${contentId}`;
+    const cached = openSubCache.get(cacheKey);
+    if (cached && Date.now() - cached.at < SUB_CACHE_TTL_MS) {
+      return cached.value;
+    }
     const url = `https://opensubtitles-v3.strem.io/subtitles/${stremioType}/${contentId}.json`;
     try {
-      const data = yield fetchJson(url);
+      const data = yield fetchJson(url, { timeoutMs: 3500 });
       const list = data && data.subtitles || [];
       const indoSubs = list.filter((s) => {
         const lang = normalizeSubtitleLang(s.lang || s.language);
         return lang === "id" && s.url;
       });
-      return indoSubs.slice(0, 4).map((s, idx) => {
+      const formatted = indoSubs.slice(0, 4).map((s, idx) => {
         const release = s.subtitleFileName || s.movieReleaseName || "";
         const suffix = release ? `OpenSubtitles #${idx + 1}` : `OpenSubtitles #${idx + 1}`;
         return {
@@ -473,6 +505,8 @@ function fetchOpenSubtitlesIndo(imdbId, mediaType = "movie", season = null, epis
           name: `Indonesian (${suffix})`
         };
       });
+      openSubCache.set(cacheKey, { at: Date.now(), value: formatted });
+      return formatted;
     } catch (_) {
       return [];
     }
@@ -514,24 +548,40 @@ function base64UrlToUint8Array(b64url) {
   }
   return bytes;
 }
+var abyssCache = /* @__PURE__ */ new Map();
+var ABYSS_CACHE_TTL_MS = 5 * 60 * 1e3;
 function extractAbyss(embedUrl, refererUrl) {
   return __async(this, null, function* () {
     try {
+      const cached = abyssCache.get(embedUrl);
+      if (cached && Date.now() - cached.at < ABYSS_CACHE_TTL_MS) {
+        return cached.value;
+      }
       const html = yield fetchText(embedUrl, {
+        timeoutMs: 6e3,
         headers: refererUrl ? { Referer: refererUrl } : {}
       });
       const match = html.match(/(?:const|var|let)\s+datas\s*=\s*["']([^"']*)["']/);
       if (!match || !match[1]) return { streams: [], subtitles: [] };
       const enc = match[1];
       const subtitles = extractAbyssSubtitles(enc, "Abyss");
-      const decJson = yield postJson(
-        "https://enc-dec.app/api/dec-abyss",
-        { text: enc },
-        {
-          Origin: "https://playhydrax.com",
-          Referer: "https://playhydrax.com/"
+      let decJson = null;
+      for (const attemptTimeout of [8e3, 8e3]) {
+        try {
+          decJson = yield fetchJson("https://enc-dec.app/api/dec-abyss", {
+            method: "POST",
+            timeoutMs: attemptTimeout,
+            headers: {
+              "Content-Type": "application/json",
+              Origin: "https://playhydrax.com",
+              Referer: "https://playhydrax.com/"
+            },
+            body: JSON.stringify({ text: enc })
+          });
+          if (decJson && decJson.result && Array.isArray(decJson.result.sources)) break;
+        } catch (_) {
         }
-      );
+      }
       const sources = decJson && decJson.result && decJson.result.sources || [];
       const streams = sources.filter((s) => s && s.status !== false && s.url && /^https?:\/\//i.test(s.url)).map((s) => ({
         url: s.url,
@@ -540,7 +590,11 @@ function extractAbyss(embedUrl, refererUrl) {
         headers: { Referer: "https://abyssplayer.com/" },
         subtitles
       }));
-      return { streams, subtitles };
+      const result = { streams, subtitles };
+      if (streams.length > 0) {
+        abyssCache.set(embedUrl, { at: Date.now(), value: result });
+      }
+      return result;
     } catch (_) {
       return { streams: [], subtitles: [] };
     }
@@ -642,13 +696,109 @@ function extractPackedEmbed(embedUrl, refererUrl, labelPrefix = "Stream") {
     }
   });
 }
+function decodeVoePayload(encoded) {
+  let s = String(encoded || "").replace(/[a-zA-Z]/g, (c) => {
+    const base = c <= "Z" ? 65 : 97;
+    return String.fromCharCode((c.charCodeAt(0) - base + 13) % 26 + base);
+  });
+  const tokens = ["@$", "^^", "~@", "%?", "*~", "!!", "#&"];
+  for (let i = 0; i < tokens.length; i++) {
+    s = s.split(tokens[i]).join("");
+  }
+  const b1 = decodeBase64String(s);
+  let shifted = "";
+  for (let i = 0; i < b1.length; i++) {
+    shifted += String.fromCharCode(b1.charCodeAt(i) - 3);
+  }
+  const rev = shifted.split("").reverse().join("");
+  return JSON.parse(decodeBase64String(rev));
+}
+function extractVoe(embedUrl, refererUrl) {
+  return __async(this, null, function* () {
+    try {
+      let currentUrl = String(embedUrl || "").trim();
+      let html = yield fetchText(currentUrl, {
+        timeoutMs: 5500,
+        headers: { Referer: refererUrl || "https://voe.sx/" }
+      });
+      const redirMatch = html.match(/window\.location\.href\s*=\s*['"](https?:\/\/[^'"]+)['"]/i);
+      if (redirMatch && redirMatch[1]) {
+        currentUrl = redirMatch[1];
+        html = yield fetchText(currentUrl, {
+          timeoutMs: 5500,
+          headers: { Referer: "https://voe.sx/" }
+        });
+      }
+      const origin = extractOrigin(currentUrl) || "https://voe.sx";
+      const streams = [];
+      const seen = /* @__PURE__ */ new Set();
+      const jsonScript = html.match(/<script[^>]*type=["']application\/json["'][^>]*>([\s\S]*?)<\/script>/i);
+      if (jsonScript && jsonScript[1]) {
+        try {
+          const arr = JSON.parse(jsonScript[1]);
+          const payload = Array.isArray(arr) ? arr[0] : arr;
+          if (typeof payload === "string" && payload.length > 20) {
+            const data = decodeVoePayload(payload);
+            const hls = data && (data.source || data.hls || data.file && data.file.hls);
+            const mp4 = data && (data.direct_access_url || data.mp4);
+            if (hls && /^https?:\/\//i.test(hls) && !seen.has(hls)) {
+              seen.add(hls);
+              streams.push({
+                url: hls,
+                quality: "1080p",
+                serverLabel: "VOE HLS",
+                headers: { Referer: `${origin}/`, Origin: origin },
+                subtitles: []
+              });
+            }
+            if (mp4 && /^https?:\/\//i.test(mp4) && !seen.has(mp4)) {
+              seen.add(mp4);
+              streams.push({
+                url: mp4,
+                quality: "720p",
+                serverLabel: "VOE MP4",
+                headers: { Referer: `${origin}/`, Origin: origin },
+                subtitles: []
+              });
+            }
+          }
+        } catch (_) {
+        }
+      }
+      if (streams.length === 0) {
+        const hlsMatch = html.match(/['"]hls['"]\s*:\s*['"]([^'"]+)['"]/i);
+        if (hlsMatch && hlsMatch[1]) {
+          let u = hlsMatch[1];
+          if (!/^https?:\/\//i.test(u)) {
+            try {
+              u = decodeBase64String(u);
+            } catch (_) {
+            }
+          }
+          if (/^https?:\/\//i.test(u)) {
+            streams.push({
+              url: u,
+              quality: "1080p",
+              serverLabel: "VOE HLS",
+              headers: { Referer: `${origin}/`, Origin: origin },
+              subtitles: []
+            });
+          }
+        }
+      }
+      return streams;
+    } catch (_) {
+      return [];
+    }
+  });
+}
 
 // src/shared/streams.js
 function finalizeNuvioStreams(_0, _1, _2, _3) {
   return __async(this, arguments, function* (providerName, mediaTitle, rawStreams, meta, season = null, episode = null, opts = {}) {
     if (!Array.isArray(rawStreams) || rawStreams.length === 0) return [];
     const includeOpenSubs = opts.includeOpenSubtitles !== false;
-    const openSubs = includeOpenSubs && meta && meta.imdbId ? yield fetchOpenSubtitlesIndo(meta.imdbId, meta.mediaType, season, episode) : [];
+    const openSubs = includeOpenSubs && meta && meta.imdbId ? yield opts.openSubsPromise || fetchOpenSubtitlesIndo(meta.imdbId, meta.mediaType, season, episode) : [];
     const seenUrls = /* @__PURE__ */ new Set();
     const formatted = [];
     for (const item of rawStreams) {
@@ -683,7 +833,10 @@ function finalizeNuvioStreams(_0, _1, _2, _3) {
 
 // src/shared/muvipro.js
 var CLOUDX_DOMAINS_URL = "https://raw.githubusercontent.com/Asm0d3usX/CloudX/builds/Website.json";
-var PACKED_HOSTS_RE = /dingtezuni|movearnpre|dintezuvio|mivalyo|ryderjet|morencius|bingezove|smoothpre|hglink|ghbrisk|dhcplay|streamwish/i;
+var PACKED_HOSTS_RE = /dingtezuni|movearnpre|dintezuvio|mivalyo|ryderjet|morencius|bingezove|smoothpre|hglink|ghbrisk|dhcplay|streamwish|playerwish/i;
+var cloudxCache = null;
+var cloudxCacheAt = 0;
+var CLOUDX_TTL_MS = 10 * 60 * 1e3;
 function resolveMuviProBaseUrl(defaultUrl, cloudxKey = null) {
   return __async(this, null, function* () {
     const settings = getSettings();
@@ -692,8 +845,15 @@ function resolveMuviProBaseUrl(defaultUrl, cloudxKey = null) {
     }
     if (cloudxKey) {
       try {
-        const json = yield fetchJson(CLOUDX_DOMAINS_URL);
-        const arr = json && json[cloudxKey];
+        const now = Date.now();
+        if (!cloudxCache || now - cloudxCacheAt >= CLOUDX_TTL_MS) {
+          const json = yield fetchJson(CLOUDX_DOMAINS_URL, { timeoutMs: 3e3 });
+          if (json && typeof json === "object") {
+            cloudxCache = json;
+            cloudxCacheAt = now;
+          }
+        }
+        const arr = cloudxCache && cloudxCache[cloudxKey];
         const dynamicUrl = Array.isArray(arr) ? arr[0] : arr;
         if (dynamicUrl && /^https?:\/\//i.test(dynamicUrl)) {
           return String(dynamicUrl).replace(/\/+$/, "");
@@ -706,37 +866,41 @@ function resolveMuviProBaseUrl(defaultUrl, cloudxKey = null) {
 }
 function searchMuviPro(query, baseUrl) {
   return __async(this, null, function* () {
-    const urlsToTry = [
-      `${baseUrl}/?s=${encodeURIComponent(query)}&post_type[]=post&post_type[]=tv`,
-      `${baseUrl}/?s=${encodeURIComponent(query)}`
-    ];
     const seen = /* @__PURE__ */ new Set();
     const results = [];
-    for (const searchUrl of urlsToTry) {
+    const primaryUrl = `${baseUrl}/?s=${encodeURIComponent(query)}&post_type[]=post&post_type[]=tv`;
+    const fallbackUrl = `${baseUrl}/?s=${encodeURIComponent(query)}`;
+    let html = "";
+    try {
+      html = yield fetchText(primaryUrl, { timeoutMs: 6e3, headers: { Referer: `${baseUrl}/` } });
+    } catch (_) {
       try {
-        const html = yield fetchText(searchUrl, { headers: { Referer: `${baseUrl}/` } });
-        const $ = import_cheerio_without_node_native.default.load(html);
-        $("article.item-infinite, article.item, article").each((_, el) => {
-          const a = $(el).find("h2.entry-title a, .entry-title a, .content-thumbnail a, a[href]").first();
-          const href = a.attr("href");
-          if (!href || href.startsWith("#")) return;
-          const fullUrl = normalizeUrl(href, baseUrl);
-          if (seen.has(fullUrl)) return;
-          seen.add(fullUrl);
-          const title = $(el).find("h2.entry-title a, .entry-title a").first().text().trim() || a.attr("title") || "";
-          if (!title) return;
-          const isSeries = fullUrl.includes("/tv/") || fullUrl.includes("/eps/") || $(el).find(".gmr-numbeps").length > 0 || /\bSeason\s*\d+\b/i.test(title);
-          results.push({
-            title,
-            year: extractYear(title),
-            isSeries,
-            url: fullUrl
-          });
-        });
-        if (results.length > 0) break;
-      } catch (_) {
+        html = yield fetchText(fallbackUrl, { timeoutMs: 6e3, headers: { Referer: `${baseUrl}/` } });
+      } catch (__) {
+        return results;
       }
     }
+    if (!html || /One moment, please|Just a moment|cf-chl/i.test(html)) {
+      return results;
+    }
+    const $ = import_cheerio_without_node_native.default.load(html);
+    $("article.item-infinite, article.item, article").each((_, el) => {
+      const a = $(el).find("h2.entry-title a, .entry-title a, .content-thumbnail a, a[href]").first();
+      const href = a.attr("href");
+      if (!href || href.startsWith("#")) return;
+      const fullUrl = normalizeUrl(href, baseUrl);
+      if (seen.has(fullUrl)) return;
+      seen.add(fullUrl);
+      const title = $(el).find("h2.entry-title a, .entry-title a").first().text().trim() || a.attr("title") || "";
+      if (!title) return;
+      const isSeries = fullUrl.includes("/tv/") || fullUrl.includes("/eps/") || $(el).find(".gmr-numbeps").length > 0 || /\bSeason\s*\d+\b/i.test(title);
+      results.push({
+        title,
+        year: extractYear(title),
+        isSeries,
+        url: fullUrl
+      });
+    });
     return results;
   });
 }
@@ -770,6 +934,9 @@ function findEpisodeUrl(seriesHtml, targetSeason, targetEpisode, baseUrl) {
 function collectIframeUrls(pageUrl, baseUrl) {
   return __async(this, null, function* () {
     const html = yield fetchText(pageUrl, { headers: { Referer: `${baseUrl}/` } });
+    if (!html || /One moment, please|Just a moment|cf-chl/i.test(html)) {
+      return [];
+    }
     const $ = import_cheerio_without_node_native.default.load(html);
     const iframeUrls = /* @__PURE__ */ new Set();
     const extractFramesFromDoc = ($doc) => {
@@ -790,7 +957,7 @@ function collectIframeUrls(pageUrl, baseUrl) {
     });
     if (tabUrls.size > 0) {
       const tabPages = yield Promise.allSettled(
-        [...tabUrls].slice(0, 4).map((u) => fetchText(u, { headers: { Referer: pageUrl } }))
+        [...tabUrls].slice(0, 3).map((u) => fetchText(u, { timeoutMs: 5e3, headers: { Referer: pageUrl } }))
       );
       for (const res of tabPages) {
         if (res.status === "fulfilled" && res.value) {
@@ -804,8 +971,11 @@ function collectIframeUrls(pageUrl, baseUrl) {
 function extractFromIframes(iframes, pageUrl) {
   return __async(this, null, function* () {
     const jobs = iframes.map((src) => {
-      if (/abyssplayer|playhydrax|hydrax|abyss\.to/i.test(src)) {
+      if (/abyssplayer|playhydrax|hydrax|abyss\.to|superplayer\.my\.id/i.test(src)) {
         return extractAbyss(src, pageUrl).then((r) => r.streams);
+      }
+      if (/voe\.sx|voe\./i.test(src)) {
+        return extractVoe(src, pageUrl);
       }
       if (/byse/i.test(src)) {
         return extractByse(src);
@@ -817,14 +987,33 @@ function extractFromIframes(iframes, pageUrl) {
       }
       return Promise.resolve([]);
     });
-    const settled = yield Promise.allSettled(jobs);
-    const rawStreams = [];
-    for (const r of settled) {
-      if (r.status === "fulfilled" && Array.isArray(r.value)) {
-        rawStreams.push(...r.value);
-      }
-    }
-    return rawStreams;
+    if (jobs.length === 0) return [];
+    return yield new Promise((resolve) => {
+      const rawStreams = [];
+      let pending = jobs.length;
+      let resolved = false;
+      let graceTimer = null;
+      const finish = () => {
+        if (resolved) return;
+        resolved = true;
+        if (graceTimer) clearTimeout(graceTimer);
+        resolve(rawStreams);
+      };
+      jobs.forEach((p) => {
+        Promise.resolve(p).then((val) => {
+          if (Array.isArray(val) && val.length > 0) {
+            rawStreams.push(...val);
+            if (!graceTimer && pending > 1) {
+              graceTimer = setTimeout(finish, 2500);
+            }
+          }
+        }).catch(() => {
+        }).finally(() => {
+          pending -= 1;
+          if (pending <= 0) finish();
+        });
+      });
+    });
   });
 }
 function runMuviProProvider(_0, _1, _2, _3, _4) {
@@ -832,13 +1021,15 @@ function runMuviProProvider(_0, _1, _2, _3, _4) {
     try {
       const meta = yield resolveMediaMeta(tmdbId, mediaType);
       if (!meta || !meta.title) return [];
+      const openSubsPromise = meta.imdbId ? fetchOpenSubtitlesIndo(meta.imdbId, meta.mediaType, season, episode).catch(() => []) : Promise.resolve([]);
       const baseUrl = yield resolveMuviProBaseUrl(defaultUrl, cloudxKey);
       const wantSeries = meta.mediaType === "tv";
       const sNum = Number(season || 1);
       const targetTitles = wantSeries ? [`${meta.title} Season ${sNum}`, ...meta.titles] : meta.titles;
+      const queries = pickSearchQueries(meta.titles || [meta.title], 2);
       let bestMatch = null;
       let bestScore = 0;
-      for (const query of meta.titles.slice(0, 2)) {
+      for (const query of queries) {
         const candidates = yield searchMuviPro(query, baseUrl);
         for (const cand of candidates) {
           if (wantSeries && !cand.isSeries && !/\bSeason\b/i.test(cand.title)) continue;
@@ -861,12 +1052,12 @@ function runMuviProProvider(_0, _1, _2, _3, _4) {
             bestMatch = cand;
           }
         }
-        if (bestScore >= 0.9) break;
+        if (bestScore >= 0.85 || candidates.length === 0) break;
       }
       if (!bestMatch || bestScore < 0.55) return [];
       let targetUrl = bestMatch.url;
       if (wantSeries && !bestMatch.url.includes("/eps/")) {
-        const seriesHtml = yield fetchText(bestMatch.url, { headers: { Referer: `${baseUrl}/` } });
+        const seriesHtml = yield fetchText(bestMatch.url, { timeoutMs: 6e3, headers: { Referer: `${baseUrl}/` } });
         const epUrl = findEpisodeUrl(seriesHtml, season, episode, baseUrl);
         if (!epUrl) return [];
         targetUrl = epUrl;
@@ -875,7 +1066,9 @@ function runMuviProProvider(_0, _1, _2, _3, _4) {
       if (iframes.length === 0) return [];
       const rawStreams = yield extractFromIframes(iframes, targetUrl);
       const displayTitle = wantSeries ? `${meta.title} S${String(sNum).padStart(2, "0")}E${String(episode || 1).padStart(2, "0")}` : meta.title;
-      return yield finalizeNuvioStreams(providerName, displayTitle, rawStreams, meta, season, episode);
+      return yield finalizeNuvioStreams(providerName, displayTitle, rawStreams, meta, season, episode, {
+        openSubsPromise
+      });
     } catch (err) {
       console.error(`[${providerName}] Error:`, err.message);
       return [];
@@ -884,11 +1077,11 @@ function runMuviProProvider(_0, _1, _2, _3, _4) {
 }
 
 // src/dutamovie/index.js
-var DEFAULT_URL = "https://itoshii-movie.com";
+var DEFAULT_URL = "https://dutamovie21.stream";
 function getStreams(tmdbId, mediaType, season, episode) {
   return __async(this, null, function* () {
     return runMuviProProvider(
-      { providerName: "DutaMovie21", defaultUrl: DEFAULT_URL, cloudxKey: "dutamovie" },
+      { providerName: "DutaMovie21", defaultUrl: DEFAULT_URL },
       tmdbId,
       mediaType,
       season,

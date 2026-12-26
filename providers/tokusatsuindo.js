@@ -88,7 +88,7 @@ function fetchRaw(_0) {
       "User-Agent": DEFAULT_USER_AGENT,
       "Accept-Language": "id-ID,id;q=0.9,en-US;q=0.8,en;q=0.7"
     }, options.headers || {});
-    const timeoutMs = typeof options.timeoutMs === "number" ? options.timeoutMs : 15e3;
+    const timeoutMs = typeof options.timeoutMs === "number" ? options.timeoutMs : 7e3;
     const fetchOpts = __spreadProps(__spreadValues({}, options), { headers });
     delete fetchOpts.timeoutMs;
     if (!fetchOpts.signal && timeoutMs > 0 && typeof AbortController !== "undefined") {
@@ -136,17 +136,6 @@ function fetchJson(_0) {
     } catch (_) {
       return null;
     }
-  });
-}
-function postJson(_0, _1) {
-  return __async(this, arguments, function* (url, payload, headers = {}) {
-    return fetchJson(url, {
-      method: "POST",
-      headers: __spreadValues({
-        "Content-Type": "application/json"
-      }, headers),
-      body: typeof payload === "string" ? payload : JSON.stringify(payload)
-    });
   });
 }
 
@@ -308,6 +297,8 @@ function qualityRank(qualityLabel) {
 
 // src/shared/tmdb.js
 var DEFAULT_TMDB_API_KEY = "68e094699525b18a70bab2f86b1fa706";
+var metaCache = /* @__PURE__ */ new Map();
+var META_CACHE_TTL_MS = 10 * 60 * 1e3;
 function resolveApiKey() {
   const settings = getSettings();
   if (settings.tmdbApiKey && String(settings.tmdbApiKey).trim()) {
@@ -362,6 +353,11 @@ function resolveMediaMeta(id, mediaType = "movie") {
     const apiKey = resolveApiKey();
     const rawId = String(id || "").trim();
     if (!rawId) return null;
+    const cacheKey = `${mediaType}:${rawId}`;
+    const cached = metaCache.get(cacheKey);
+    if (cached && Date.now() - cached.at < META_CACHE_TTL_MS) {
+      return cached.value;
+    }
     let tmdbId = rawId;
     let normalizedType = mediaType === "series" || mediaType === "tv" ? "tv" : "movie";
     let imdbId = null;
@@ -382,7 +378,7 @@ function resolveMediaMeta(id, mediaType = "movie") {
     const endpoint = normalizedType === "tv" ? "tv" : "movie";
     const detailUrl = `https://api.themoviedb.org/3/${endpoint}/${encodeURIComponent(tmdbId)}?api_key=${apiKey}&append_to_response=external_ids,alternative_titles`;
     try {
-      const data = yield fetchJson(detailUrl);
+      const data = yield fetchJson(detailUrl, { timeoutMs: 5e3 });
       if (!data || !data.title && !data.name) {
         return imdbId ? yield fetchCinemetaFallback(imdbId, normalizedType) : null;
       }
@@ -407,7 +403,7 @@ function resolveMediaMeta(id, mediaType = "movie") {
         seasonNumber: s.season_number,
         episodeCount: Number(s.episode_count) || 0
       })).sort((a, b) => a.seasonNumber - b.seasonNumber) : [];
-      return {
+      const result = {
         tmdbId,
         imdbId: resolvedImdb,
         mediaType: normalizedType,
@@ -421,6 +417,8 @@ function resolveMediaMeta(id, mediaType = "movie") {
         originalLanguage: data.original_language || "",
         seasons
       };
+      metaCache.set(cacheKey, { at: Date.now(), value: result });
+      return result;
     } catch (_) {
       return imdbId ? yield fetchCinemetaFallback(imdbId, normalizedType) : null;
     }
@@ -476,6 +474,8 @@ function extractAbyssSubtitles(encPayload, sourceLabel = "Abyss") {
     return [];
   }
 }
+var openSubCache = /* @__PURE__ */ new Map();
+var SUB_CACHE_TTL_MS = 10 * 60 * 1e3;
 function fetchOpenSubtitlesIndo(imdbId, mediaType = "movie", season = null, episode = null) {
   return __async(this, null, function* () {
     const settings = getSettings();
@@ -483,15 +483,20 @@ function fetchOpenSubtitlesIndo(imdbId, mediaType = "movie", season = null, epis
     if (!imdbId || !String(imdbId).startsWith("tt")) return [];
     const stremioType = mediaType === "tv" || mediaType === "series" ? "series" : "movie";
     const contentId = stremioType === "series" && season && episode ? `${imdbId}:${season}:${episode}` : imdbId;
+    const cacheKey = `${stremioType}:${contentId}`;
+    const cached = openSubCache.get(cacheKey);
+    if (cached && Date.now() - cached.at < SUB_CACHE_TTL_MS) {
+      return cached.value;
+    }
     const url = `https://opensubtitles-v3.strem.io/subtitles/${stremioType}/${contentId}.json`;
     try {
-      const data = yield fetchJson(url);
+      const data = yield fetchJson(url, { timeoutMs: 3500 });
       const list = data && data.subtitles || [];
       const indoSubs = list.filter((s) => {
         const lang = normalizeSubtitleLang(s.lang || s.language);
         return lang === "id" && s.url;
       });
-      return indoSubs.slice(0, 4).map((s, idx) => {
+      const formatted = indoSubs.slice(0, 4).map((s, idx) => {
         const release = s.subtitleFileName || s.movieReleaseName || "";
         const suffix = release ? `OpenSubtitles #${idx + 1}` : `OpenSubtitles #${idx + 1}`;
         return {
@@ -500,6 +505,8 @@ function fetchOpenSubtitlesIndo(imdbId, mediaType = "movie", season = null, epis
           name: `Indonesian (${suffix})`
         };
       });
+      openSubCache.set(cacheKey, { at: Date.now(), value: formatted });
+      return formatted;
     } catch (_) {
       return [];
     }
@@ -541,24 +548,40 @@ function base64UrlToUint8Array(b64url) {
   }
   return bytes;
 }
+var abyssCache = /* @__PURE__ */ new Map();
+var ABYSS_CACHE_TTL_MS = 5 * 60 * 1e3;
 function extractAbyss(embedUrl, refererUrl) {
   return __async(this, null, function* () {
     try {
+      const cached = abyssCache.get(embedUrl);
+      if (cached && Date.now() - cached.at < ABYSS_CACHE_TTL_MS) {
+        return cached.value;
+      }
       const html = yield fetchText(embedUrl, {
+        timeoutMs: 6e3,
         headers: refererUrl ? { Referer: refererUrl } : {}
       });
       const match = html.match(/(?:const|var|let)\s+datas\s*=\s*["']([^"']*)["']/);
       if (!match || !match[1]) return { streams: [], subtitles: [] };
       const enc = match[1];
       const subtitles = extractAbyssSubtitles(enc, "Abyss");
-      const decJson = yield postJson(
-        "https://enc-dec.app/api/dec-abyss",
-        { text: enc },
-        {
-          Origin: "https://playhydrax.com",
-          Referer: "https://playhydrax.com/"
+      let decJson = null;
+      for (const attemptTimeout of [8e3, 8e3]) {
+        try {
+          decJson = yield fetchJson("https://enc-dec.app/api/dec-abyss", {
+            method: "POST",
+            timeoutMs: attemptTimeout,
+            headers: {
+              "Content-Type": "application/json",
+              Origin: "https://playhydrax.com",
+              Referer: "https://playhydrax.com/"
+            },
+            body: JSON.stringify({ text: enc })
+          });
+          if (decJson && decJson.result && Array.isArray(decJson.result.sources)) break;
+        } catch (_) {
         }
-      );
+      }
       const sources = decJson && decJson.result && decJson.result.sources || [];
       const streams = sources.filter((s) => s && s.status !== false && s.url && /^https?:\/\//i.test(s.url)).map((s) => ({
         url: s.url,
@@ -567,7 +590,11 @@ function extractAbyss(embedUrl, refererUrl) {
         headers: { Referer: "https://abyssplayer.com/" },
         subtitles
       }));
-      return { streams, subtitles };
+      const result = { streams, subtitles };
+      if (streams.length > 0) {
+        abyssCache.set(embedUrl, { at: Date.now(), value: result });
+      }
+      return result;
     } catch (_) {
       return { streams: [], subtitles: [] };
     }
@@ -908,6 +935,102 @@ function extractYourUpload(embedUrl, refererUrl) {
     }
   });
 }
+function decodeVoePayload(encoded) {
+  let s = String(encoded || "").replace(/[a-zA-Z]/g, (c) => {
+    const base = c <= "Z" ? 65 : 97;
+    return String.fromCharCode((c.charCodeAt(0) - base + 13) % 26 + base);
+  });
+  const tokens = ["@$", "^^", "~@", "%?", "*~", "!!", "#&"];
+  for (let i = 0; i < tokens.length; i++) {
+    s = s.split(tokens[i]).join("");
+  }
+  const b1 = decodeBase64String(s);
+  let shifted = "";
+  for (let i = 0; i < b1.length; i++) {
+    shifted += String.fromCharCode(b1.charCodeAt(i) - 3);
+  }
+  const rev = shifted.split("").reverse().join("");
+  return JSON.parse(decodeBase64String(rev));
+}
+function extractVoe(embedUrl, refererUrl) {
+  return __async(this, null, function* () {
+    try {
+      let currentUrl = String(embedUrl || "").trim();
+      let html = yield fetchText(currentUrl, {
+        timeoutMs: 5500,
+        headers: { Referer: refererUrl || "https://voe.sx/" }
+      });
+      const redirMatch = html.match(/window\.location\.href\s*=\s*['"](https?:\/\/[^'"]+)['"]/i);
+      if (redirMatch && redirMatch[1]) {
+        currentUrl = redirMatch[1];
+        html = yield fetchText(currentUrl, {
+          timeoutMs: 5500,
+          headers: { Referer: "https://voe.sx/" }
+        });
+      }
+      const origin = extractOrigin(currentUrl) || "https://voe.sx";
+      const streams = [];
+      const seen = /* @__PURE__ */ new Set();
+      const jsonScript = html.match(/<script[^>]*type=["']application\/json["'][^>]*>([\s\S]*?)<\/script>/i);
+      if (jsonScript && jsonScript[1]) {
+        try {
+          const arr = JSON.parse(jsonScript[1]);
+          const payload = Array.isArray(arr) ? arr[0] : arr;
+          if (typeof payload === "string" && payload.length > 20) {
+            const data = decodeVoePayload(payload);
+            const hls = data && (data.source || data.hls || data.file && data.file.hls);
+            const mp4 = data && (data.direct_access_url || data.mp4);
+            if (hls && /^https?:\/\//i.test(hls) && !seen.has(hls)) {
+              seen.add(hls);
+              streams.push({
+                url: hls,
+                quality: "1080p",
+                serverLabel: "VOE HLS",
+                headers: { Referer: `${origin}/`, Origin: origin },
+                subtitles: []
+              });
+            }
+            if (mp4 && /^https?:\/\//i.test(mp4) && !seen.has(mp4)) {
+              seen.add(mp4);
+              streams.push({
+                url: mp4,
+                quality: "720p",
+                serverLabel: "VOE MP4",
+                headers: { Referer: `${origin}/`, Origin: origin },
+                subtitles: []
+              });
+            }
+          }
+        } catch (_) {
+        }
+      }
+      if (streams.length === 0) {
+        const hlsMatch = html.match(/['"]hls['"]\s*:\s*['"]([^'"]+)['"]/i);
+        if (hlsMatch && hlsMatch[1]) {
+          let u = hlsMatch[1];
+          if (!/^https?:\/\//i.test(u)) {
+            try {
+              u = decodeBase64String(u);
+            } catch (_) {
+            }
+          }
+          if (/^https?:\/\//i.test(u)) {
+            streams.push({
+              url: u,
+              quality: "1080p",
+              serverLabel: "VOE HLS",
+              headers: { Referer: `${origin}/`, Origin: origin },
+              subtitles: []
+            });
+          }
+        }
+      }
+      return streams;
+    } catch (_) {
+      return [];
+    }
+  });
+}
 function extractGoogleDriveUrl(url) {
   const str = String(url || "");
   const m = str.match(/drive\.google\.com\/file\/d\/([a-zA-Z0-9_-]+)/i) || str.match(/drive\.(?:usercontent\.)?google\.com\/(?:open|uc|download)\?[^#]*\bid=([a-zA-Z0-9_-]+)/i);
@@ -945,7 +1068,10 @@ function extractGenericEmbed(embedUrl, refererUrl, labelHint = "") {
     if (/xtwap\.top/i.test(url)) {
       return yield extractXtwap(url, refererUrl);
     }
-    if (/abyssplayer|playhydrax|hydrax|abyss\.to/i.test(url)) {
+    if (/voe\.sx|voe\./i.test(url)) {
+      return yield extractVoe(url, refererUrl);
+    }
+    if (/abyssplayer|playhydrax|hydrax|abyss\.to|superplayer\.my\.id/i.test(url)) {
       const res = yield extractAbyss(url, refererUrl);
       return res.streams || [];
     }
@@ -984,7 +1110,7 @@ function finalizeNuvioStreams(_0, _1, _2, _3) {
   return __async(this, arguments, function* (providerName, mediaTitle, rawStreams, meta, season = null, episode = null, opts = {}) {
     if (!Array.isArray(rawStreams) || rawStreams.length === 0) return [];
     const includeOpenSubs = opts.includeOpenSubtitles !== false;
-    const openSubs = includeOpenSubs && meta && meta.imdbId ? yield fetchOpenSubtitlesIndo(meta.imdbId, meta.mediaType, season, episode) : [];
+    const openSubs = includeOpenSubs && meta && meta.imdbId ? yield opts.openSubsPromise || fetchOpenSubtitlesIndo(meta.imdbId, meta.mediaType, season, episode) : [];
     const seenUrls = /* @__PURE__ */ new Set();
     const formatted = [];
     for (const item of rawStreams) {
@@ -1126,6 +1252,11 @@ function getStreams(tmdbId, mediaType, season, episode) {
     try {
       const meta = yield resolveMediaMeta(tmdbId, mediaType);
       if (!meta || !meta.title) return [];
+      const isJpOrigin = meta.originalLanguage === "ja" || Array.isArray(meta.originCountries) && meta.originCountries.includes("JP");
+      const isTokuTitle = /kamen\s*rider|super\s*sentai|ultraman|garo|metal\s*hero|tokusatsu|power\s*rangers|godzilla|gavan|sharivan|shaider|jiban|winspector|solbrain|kikaider|inazuman|masked\s*rider|sentai/i.test(
+        meta.title
+      );
+      if (!isJpOrigin && !isTokuTitle) return [];
       const baseUrl = getBaseUrl();
       const sNum = Number(season || 1);
       const epNum = Number(episode || 1);

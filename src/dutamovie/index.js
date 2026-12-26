@@ -5,11 +5,11 @@
 import { runMuviProProvider } from '../shared/muvipro.js';
 import { buildCommonSettings } from '../shared/settings.js';
 
-const DEFAULT_URL = 'https://itoshii-movie.com';
+const DEFAULT_URL = 'https://dutamovie21.stream';
 
 async function getStreams(tmdbId, mediaType, season, episode) {
     return runMuviProProvider(
-        { providerName: 'DutaMovie21', defaultUrl: DEFAULT_URL, cloudxKey: 'dutamovie' },
+        { providerName: 'DutaMovie21', defaultUrl: DEFAULT_URL },
         tmdbId,
         mediaType,
         season,

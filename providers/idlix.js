@@ -65,7 +65,7 @@ function fetchRaw(_0) {
       "User-Agent": DEFAULT_USER_AGENT,
       "Accept-Language": "id-ID,id;q=0.9,en-US;q=0.8,en;q=0.7"
     }, options.headers || {});
-    const timeoutMs = typeof options.timeoutMs === "number" ? options.timeoutMs : 15e3;
+    const timeoutMs = typeof options.timeoutMs === "number" ? options.timeoutMs : 7e3;
     const fetchOpts = __spreadProps(__spreadValues({}, options), { headers });
     delete fetchOpts.timeoutMs;
     if (!fetchOpts.signal && timeoutMs > 0 && typeof AbortController !== "undefined") {
@@ -261,6 +261,8 @@ function qualityRank(qualityLabel) {
 
 // src/shared/tmdb.js
 var DEFAULT_TMDB_API_KEY = "68e094699525b18a70bab2f86b1fa706";
+var metaCache = /* @__PURE__ */ new Map();
+var META_CACHE_TTL_MS = 10 * 60 * 1e3;
 function resolveApiKey() {
   const settings = getSettings();
   if (settings.tmdbApiKey && String(settings.tmdbApiKey).trim()) {
@@ -315,6 +317,11 @@ function resolveMediaMeta(id, mediaType = "movie") {
     const apiKey = resolveApiKey();
     const rawId = String(id || "").trim();
     if (!rawId) return null;
+    const cacheKey = `${mediaType}:${rawId}`;
+    const cached = metaCache.get(cacheKey);
+    if (cached && Date.now() - cached.at < META_CACHE_TTL_MS) {
+      return cached.value;
+    }
     let tmdbId = rawId;
     let normalizedType = mediaType === "series" || mediaType === "tv" ? "tv" : "movie";
     let imdbId = null;
@@ -335,7 +342,7 @@ function resolveMediaMeta(id, mediaType = "movie") {
     const endpoint = normalizedType === "tv" ? "tv" : "movie";
     const detailUrl = `https://api.themoviedb.org/3/${endpoint}/${encodeURIComponent(tmdbId)}?api_key=${apiKey}&append_to_response=external_ids,alternative_titles`;
     try {
-      const data = yield fetchJson(detailUrl);
+      const data = yield fetchJson(detailUrl, { timeoutMs: 5e3 });
       if (!data || !data.title && !data.name) {
         return imdbId ? yield fetchCinemetaFallback(imdbId, normalizedType) : null;
       }
@@ -360,7 +367,7 @@ function resolveMediaMeta(id, mediaType = "movie") {
         seasonNumber: s.season_number,
         episodeCount: Number(s.episode_count) || 0
       })).sort((a, b) => a.seasonNumber - b.seasonNumber) : [];
-      return {
+      const result = {
         tmdbId,
         imdbId: resolvedImdb,
         mediaType: normalizedType,
@@ -374,6 +381,8 @@ function resolveMediaMeta(id, mediaType = "movie") {
         originalLanguage: data.original_language || "",
         seasons
       };
+      metaCache.set(cacheKey, { at: Date.now(), value: result });
+      return result;
     } catch (_) {
       return imdbId ? yield fetchCinemetaFallback(imdbId, normalizedType) : null;
     }
@@ -399,6 +408,8 @@ function subtitleDisplayName(langCode, rawLabel, sourceLabel) {
   else if (code === "ms") base = "Malay";
   return sourceLabel ? `${base} (${sourceLabel})` : base;
 }
+var openSubCache = /* @__PURE__ */ new Map();
+var SUB_CACHE_TTL_MS = 10 * 60 * 1e3;
 function fetchOpenSubtitlesIndo(imdbId, mediaType = "movie", season = null, episode = null) {
   return __async(this, null, function* () {
     const settings = getSettings();
@@ -406,15 +417,20 @@ function fetchOpenSubtitlesIndo(imdbId, mediaType = "movie", season = null, epis
     if (!imdbId || !String(imdbId).startsWith("tt")) return [];
     const stremioType = mediaType === "tv" || mediaType === "series" ? "series" : "movie";
     const contentId = stremioType === "series" && season && episode ? `${imdbId}:${season}:${episode}` : imdbId;
+    const cacheKey = `${stremioType}:${contentId}`;
+    const cached = openSubCache.get(cacheKey);
+    if (cached && Date.now() - cached.at < SUB_CACHE_TTL_MS) {
+      return cached.value;
+    }
     const url = `https://opensubtitles-v3.strem.io/subtitles/${stremioType}/${contentId}.json`;
     try {
-      const data = yield fetchJson(url);
+      const data = yield fetchJson(url, { timeoutMs: 3500 });
       const list = data && data.subtitles || [];
       const indoSubs = list.filter((s) => {
         const lang = normalizeSubtitleLang(s.lang || s.language);
         return lang === "id" && s.url;
       });
-      return indoSubs.slice(0, 4).map((s, idx) => {
+      const formatted = indoSubs.slice(0, 4).map((s, idx) => {
         const release = s.subtitleFileName || s.movieReleaseName || "";
         const suffix = release ? `OpenSubtitles #${idx + 1}` : `OpenSubtitles #${idx + 1}`;
         return {
@@ -423,6 +439,8 @@ function fetchOpenSubtitlesIndo(imdbId, mediaType = "movie", season = null, epis
           name: `Indonesian (${suffix})`
         };
       });
+      openSubCache.set(cacheKey, { at: Date.now(), value: formatted });
+      return formatted;
     } catch (_) {
       return [];
     }
@@ -458,7 +476,7 @@ function finalizeNuvioStreams(_0, _1, _2, _3) {
   return __async(this, arguments, function* (providerName, mediaTitle, rawStreams, meta, season = null, episode = null, opts = {}) {
     if (!Array.isArray(rawStreams) || rawStreams.length === 0) return [];
     const includeOpenSubs = opts.includeOpenSubtitles !== false;
-    const openSubs = includeOpenSubs && meta && meta.imdbId ? yield fetchOpenSubtitlesIndo(meta.imdbId, meta.mediaType, season, episode) : [];
+    const openSubs = includeOpenSubs && meta && meta.imdbId ? yield opts.openSubsPromise || fetchOpenSubtitlesIndo(meta.imdbId, meta.mediaType, season, episode) : [];
     const seenUrls = /* @__PURE__ */ new Set();
     const formatted = [];
     for (const item of rawStreams) {

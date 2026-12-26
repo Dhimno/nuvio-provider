@@ -5,8 +5,9 @@
 import cheerio from 'cheerio-without-node-native';
 import { fetchText, postJson, normalizeUrl } from '../shared/http.js';
 import { resolveMediaMeta } from '../shared/tmdb.js';
-import { scoreCandidate, extractYear } from '../shared/titleMatch.js';
+import { scoreCandidate, extractYear, pickSearchQueries } from '../shared/titleMatch.js';
 import { extractKotakAjaib, extractAbyss } from '../shared/extractors.js';
+import { fetchOpenSubtitlesIndo } from '../shared/subtitles.js';
 import { finalizeNuvioStreams } from '../shared/streams.js';
 import { buildCommonSettings, getSettings } from '../shared/settings.js';
 
@@ -36,14 +37,15 @@ async function searchPusatFilm(query, baseUrl, wantSeries) {
         if (wantSeries !== undefined && isSeries !== wantSeries) return;
 
         const img = $(el).find('img').first();
+        const rawText = $(el).text().trim();
         const title =
-            $(el).find('h2, h3, h4, p').first().text().trim() ||
             img.attr('alt') ||
-            $(el).text().trim();
+            $(el).find('h2, h3, h4, p').first().text().trim() ||
+            rawText;
 
         results.push({
-            title,
-            year: extractYear(title),
+            title: title.trim(),
+            year: extractYear(rawText) || extractYear(href),
             isSeries,
             url: normalizeUrl(href, baseUrl)
         });
@@ -57,12 +59,12 @@ function findEpisodeEmbedFromNextData(html, season, episode, baseUrl) {
     const targetSeason = Number(season || 1);
     const targetEpisode = Number(episode || 1);
 
-    // Look for Next.js season blocks containing episode entries with number and embedUrl
+    // Look for Next.js season blocks containing episode entries with number and non-YouTube embedUrl
     const epRegex = new RegExp(
         `"number"\\s*:\\s*${targetEpisode}[^}]*?"embedUrl"\\s*:\\s*"([^"]+)"`,
         'g'
     );
-    const matches = [...unescaped.matchAll(epRegex)];
+    const matches = [...unescaped.matchAll(epRegex)].filter((m) => !/youtube\.com|youtu\.be/i.test(m[1]));
     if (matches.length === 1) return matches[0][1];
 
     // If multiple seasons matched the same episode number, try narrowing by seasonNumber
@@ -73,7 +75,7 @@ function findEpisodeEmbedFromNextData(html, season, episode, baseUrl) {
         const sMatch = slice.match(
             new RegExp(`"number"\\s*:\\s*${targetEpisode}[\\s\\S]{0,600}?"embedUrl"\\s*:\\s*"([^"]+)"`)
         );
-        if (sMatch && sMatch[1]) return sMatch[1];
+        if (sMatch && sMatch[1] && !/youtube\.com|youtu\.be/i.test(sMatch[1])) return sMatch[1];
     }
 
     // Fallback: look for direct episode path /series/.../season/S/episode/E
@@ -148,11 +150,14 @@ async function getStreams(tmdbId, mediaType, season, episode) {
 
         const baseUrl = getBaseUrl();
         const wantSeries = meta.mediaType === 'tv';
+        const openSubsPromise = meta.imdbId
+            ? fetchOpenSubtitlesIndo(meta.imdbId, meta.mediaType, season, episode).catch(() => [])
+            : Promise.resolve([]);
 
         let bestMatch = null;
         let bestScore = 0;
 
-        for (const query of meta.titles.slice(0, 2)) {
+        for (const query of pickSearchQueries(meta.titles || [meta.title], 2)) {
             const candidates = await searchPusatFilm(query, baseUrl, wantSeries);
             for (const cand of candidates) {
                 const score = scoreCandidate(cand.title, meta.titles, meta.year, cand.year);
@@ -161,7 +166,7 @@ async function getStreams(tmdbId, mediaType, season, episode) {
                     bestMatch = cand;
                 }
             }
-            if (bestScore >= 0.85) break;
+            if (bestScore >= 0.85 || candidates.length === 0) break;
         }
 
         if (!bestMatch || bestScore < 0.55) return [];
@@ -173,12 +178,13 @@ async function getStreams(tmdbId, mediaType, season, episode) {
             if (resolved && /kotakajaib\.me/i.test(resolved)) {
                 const extracted = await extractKotakAjaib(resolved, bestMatch.url);
                 rawStreams = extracted.streams;
-            } else if (resolved && /hydrax|abyss/i.test(resolved)) {
+            } else if (resolved && /hydrax|abyss|superplayer/i.test(resolved)) {
                 const extracted = await extractAbyss(resolved, bestMatch.url);
                 rawStreams = extracted.streams;
             } else {
+                const isInternalPage = resolved && resolved.startsWith(baseUrl);
                 const fallbackEpUrl =
-                    resolved ||
+                    (isInternalPage ? resolved : null) ||
                     `${bestMatch.url.replace(/\/+$/, '')}/season/${season || 1}/episode/${episode || 1}`;
                 rawStreams = await extractPageEmbeds(fallbackEpUrl);
             }
@@ -190,7 +196,9 @@ async function getStreams(tmdbId, mediaType, season, episode) {
             ? `${meta.title} S${String(season || 1).padStart(2, '0')}E${String(episode || 1).padStart(2, '0')}`
             : meta.title;
 
-        return await finalizeNuvioStreams('PusatFilm', displayTitle, rawStreams, meta, season, episode);
+        return await finalizeNuvioStreams('PusatFilm', displayTitle, rawStreams, meta, season, episode, {
+            openSubsPromise
+        });
     } catch (err) {
         console.error('[PusatFilm] Error:', err.message);
         return [];

@@ -28,7 +28,7 @@ export async function fetchRaw(url, options = {}) {
         'Accept-Language': 'id-ID,id;q=0.9,en-US;q=0.8,en;q=0.7',
         ...(options.headers || {})
     };
-    const timeoutMs = typeof options.timeoutMs === 'number' ? options.timeoutMs : 15000;
+    const timeoutMs = typeof options.timeoutMs === 'number' ? options.timeoutMs : 7000;
     const fetchOpts = { ...options, headers };
     delete fetchOpts.timeoutMs;
 

@@ -70,6 +70,9 @@ export function extractAbyssSubtitles(encPayload, sourceLabel = 'Abyss') {
 /**
  * Fetches Indonesian soft subtitles from OpenSubtitles v3 public Stremio endpoint (no API key required).
  */
+const openSubCache = new Map();
+const SUB_CACHE_TTL_MS = 10 * 60 * 1000;
+
 export async function fetchOpenSubtitlesIndo(imdbId, mediaType = 'movie', season = null, episode = null) {
     const settings = getSettings();
     if (settings.enableOpenSubtitles === false) return [];
@@ -81,16 +84,22 @@ export async function fetchOpenSubtitlesIndo(imdbId, mediaType = 'movie', season
             ? `${imdbId}:${season}:${episode}`
             : imdbId;
 
+    const cacheKey = `${stremioType}:${contentId}`;
+    const cached = openSubCache.get(cacheKey);
+    if (cached && Date.now() - cached.at < SUB_CACHE_TTL_MS) {
+        return cached.value;
+    }
+
     const url = `https://opensubtitles-v3.strem.io/subtitles/${stremioType}/${contentId}.json`;
     try {
-        const data = await fetchJson(url);
+        const data = await fetchJson(url, { timeoutMs: 3500 });
         const list = (data && data.subtitles) || [];
         const indoSubs = list.filter((s) => {
             const lang = normalizeSubtitleLang(s.lang || s.language);
             return lang === 'id' && s.url;
         });
 
-        return indoSubs.slice(0, 4).map((s, idx) => {
+        const formatted = indoSubs.slice(0, 4).map((s, idx) => {
             const release = s.subtitleFileName || s.movieReleaseName || '';
             const suffix = release ? `OpenSubtitles #${idx + 1}` : `OpenSubtitles #${idx + 1}`;
             return {
@@ -99,6 +108,8 @@ export async function fetchOpenSubtitlesIndo(imdbId, mediaType = 'movie', season
                 name: `Indonesian (${suffix})`
             };
         });
+        openSubCache.set(cacheKey, { at: Date.now(), value: formatted });
+        return formatted;
     } catch (_) {
         return [];
     }

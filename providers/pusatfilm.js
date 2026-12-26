@@ -84,7 +84,7 @@ function fetchRaw(_0) {
       "User-Agent": DEFAULT_USER_AGENT,
       "Accept-Language": "id-ID,id;q=0.9,en-US;q=0.8,en;q=0.7"
     }, options.headers || {});
-    const timeoutMs = typeof options.timeoutMs === "number" ? options.timeoutMs : 15e3;
+    const timeoutMs = typeof options.timeoutMs === "number" ? options.timeoutMs : 7e3;
     const fetchOpts = __spreadProps(__spreadValues({}, options), { headers });
     delete fetchOpts.timeoutMs;
     if (!fetchOpts.signal && timeoutMs > 0 && typeof AbortController !== "undefined") {
@@ -132,17 +132,6 @@ function fetchJson(_0) {
     } catch (_) {
       return null;
     }
-  });
-}
-function postJson(_0, _1) {
-  return __async(this, arguments, function* (url, payload, headers = {}) {
-    return fetchJson(url, {
-      method: "POST",
-      headers: __spreadValues({
-        "Content-Type": "application/json"
-      }, headers),
-      body: typeof payload === "string" ? payload : JSON.stringify(payload)
-    });
   });
 }
 
@@ -207,6 +196,33 @@ function foldDiacritics(str) {
 function cleanIndoTitle(raw) {
   if (!raw) return "";
   return String(raw).replace(/^Nonton\s+(?:Film|Movie|Serial|Drama|Anime)?\s*(?:Sub\s*Indo(?:nesia)?)?\s*/i, "").replace(/^Streaming\s+(?:Film|Movie|Anime)?\s*/i, "").replace(/^Lk21\s*/i, "").replace(/\((?:Episode|Eps?)\s*\d+\s*[-–—]\s*\d+[^)]*\)/gi, "").replace(/\bEpisode\s*\d+\b/gi, "").replace(/\b(?:Sub(?:title)?\s*Indo(?:nesia)?|Batch)\b/gi, "").replace(/\s*[-|/]\s*(?:LK21|NontonDrama|PusatFilm21?|IDLIX|LayarAsia|Otakudesu|Kuramanime).*$/i, "").replace(/\s*streaming\s*gratis$/i, "").replace(/\s+/g, " ").replace(/^[\s\-|/]+|[\s\-|/]+$/g, "").trim();
+}
+function pickSearchQueries(titles, maxCount = 4) {
+  const out = [];
+  const seen = /* @__PURE__ */ new Set();
+  const push = (val) => {
+    const clean = String(val || "").trim();
+    if (!clean) return;
+    const key = clean.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push(clean);
+  };
+  const latinTitles = (titles || []).filter((t) => /[a-zA-Z]/.test(foldDiacritics(t)));
+  for (const rawTitle of latinTitles) {
+    const folded = foldDiacritics(rawTitle);
+    push(folded);
+    if (/shippuden/i.test(folded)) {
+      push(folded.replace(/shippuden/gi, "Shippuuden"));
+    }
+    if (/\b[a-zA-Z]{2,4}\s+[a-zA-Z]{2,4}\s+[a-zA-Z]{2,4}\b/.test(folded)) {
+      push(folded.replace(/\s+/g, ""));
+    }
+  }
+  for (const t of titles || []) {
+    push(foldDiacritics(t));
+  }
+  return out.slice(0, maxCount);
 }
 function normalizeTitle(title) {
   if (!title) return "";
@@ -277,6 +293,8 @@ function qualityRank(qualityLabel) {
 
 // src/shared/tmdb.js
 var DEFAULT_TMDB_API_KEY = "68e094699525b18a70bab2f86b1fa706";
+var metaCache = /* @__PURE__ */ new Map();
+var META_CACHE_TTL_MS = 10 * 60 * 1e3;
 function resolveApiKey() {
   const settings = getSettings();
   if (settings.tmdbApiKey && String(settings.tmdbApiKey).trim()) {
@@ -331,6 +349,11 @@ function resolveMediaMeta(id, mediaType = "movie") {
     const apiKey = resolveApiKey();
     const rawId = String(id || "").trim();
     if (!rawId) return null;
+    const cacheKey = `${mediaType}:${rawId}`;
+    const cached = metaCache.get(cacheKey);
+    if (cached && Date.now() - cached.at < META_CACHE_TTL_MS) {
+      return cached.value;
+    }
     let tmdbId = rawId;
     let normalizedType = mediaType === "series" || mediaType === "tv" ? "tv" : "movie";
     let imdbId = null;
@@ -351,7 +374,7 @@ function resolveMediaMeta(id, mediaType = "movie") {
     const endpoint = normalizedType === "tv" ? "tv" : "movie";
     const detailUrl = `https://api.themoviedb.org/3/${endpoint}/${encodeURIComponent(tmdbId)}?api_key=${apiKey}&append_to_response=external_ids,alternative_titles`;
     try {
-      const data = yield fetchJson(detailUrl);
+      const data = yield fetchJson(detailUrl, { timeoutMs: 5e3 });
       if (!data || !data.title && !data.name) {
         return imdbId ? yield fetchCinemetaFallback(imdbId, normalizedType) : null;
       }
@@ -376,7 +399,7 @@ function resolveMediaMeta(id, mediaType = "movie") {
         seasonNumber: s.season_number,
         episodeCount: Number(s.episode_count) || 0
       })).sort((a, b) => a.seasonNumber - b.seasonNumber) : [];
-      return {
+      const result = {
         tmdbId,
         imdbId: resolvedImdb,
         mediaType: normalizedType,
@@ -390,6 +413,8 @@ function resolveMediaMeta(id, mediaType = "movie") {
         originalLanguage: data.original_language || "",
         seasons
       };
+      metaCache.set(cacheKey, { at: Date.now(), value: result });
+      return result;
     } catch (_) {
       return imdbId ? yield fetchCinemetaFallback(imdbId, normalizedType) : null;
     }
@@ -445,6 +470,8 @@ function extractAbyssSubtitles(encPayload, sourceLabel = "Abyss") {
     return [];
   }
 }
+var openSubCache = /* @__PURE__ */ new Map();
+var SUB_CACHE_TTL_MS = 10 * 60 * 1e3;
 function fetchOpenSubtitlesIndo(imdbId, mediaType = "movie", season = null, episode = null) {
   return __async(this, null, function* () {
     const settings = getSettings();
@@ -452,15 +479,20 @@ function fetchOpenSubtitlesIndo(imdbId, mediaType = "movie", season = null, epis
     if (!imdbId || !String(imdbId).startsWith("tt")) return [];
     const stremioType = mediaType === "tv" || mediaType === "series" ? "series" : "movie";
     const contentId = stremioType === "series" && season && episode ? `${imdbId}:${season}:${episode}` : imdbId;
+    const cacheKey = `${stremioType}:${contentId}`;
+    const cached = openSubCache.get(cacheKey);
+    if (cached && Date.now() - cached.at < SUB_CACHE_TTL_MS) {
+      return cached.value;
+    }
     const url = `https://opensubtitles-v3.strem.io/subtitles/${stremioType}/${contentId}.json`;
     try {
-      const data = yield fetchJson(url);
+      const data = yield fetchJson(url, { timeoutMs: 3500 });
       const list = data && data.subtitles || [];
       const indoSubs = list.filter((s) => {
         const lang = normalizeSubtitleLang(s.lang || s.language);
         return lang === "id" && s.url;
       });
-      return indoSubs.slice(0, 4).map((s, idx) => {
+      const formatted = indoSubs.slice(0, 4).map((s, idx) => {
         const release = s.subtitleFileName || s.movieReleaseName || "";
         const suffix = release ? `OpenSubtitles #${idx + 1}` : `OpenSubtitles #${idx + 1}`;
         return {
@@ -469,6 +501,8 @@ function fetchOpenSubtitlesIndo(imdbId, mediaType = "movie", season = null, epis
           name: `Indonesian (${suffix})`
         };
       });
+      openSubCache.set(cacheKey, { at: Date.now(), value: formatted });
+      return formatted;
     } catch (_) {
       return [];
     }
@@ -500,24 +534,40 @@ function mergeSubtitles(...lists) {
 }
 
 // src/shared/extractors.js
+var abyssCache = /* @__PURE__ */ new Map();
+var ABYSS_CACHE_TTL_MS = 5 * 60 * 1e3;
 function extractAbyss(embedUrl, refererUrl) {
   return __async(this, null, function* () {
     try {
+      const cached = abyssCache.get(embedUrl);
+      if (cached && Date.now() - cached.at < ABYSS_CACHE_TTL_MS) {
+        return cached.value;
+      }
       const html = yield fetchText(embedUrl, {
+        timeoutMs: 6e3,
         headers: refererUrl ? { Referer: refererUrl } : {}
       });
       const match = html.match(/(?:const|var|let)\s+datas\s*=\s*["']([^"']*)["']/);
       if (!match || !match[1]) return { streams: [], subtitles: [] };
       const enc = match[1];
       const subtitles = extractAbyssSubtitles(enc, "Abyss");
-      const decJson = yield postJson(
-        "https://enc-dec.app/api/dec-abyss",
-        { text: enc },
-        {
-          Origin: "https://playhydrax.com",
-          Referer: "https://playhydrax.com/"
+      let decJson = null;
+      for (const attemptTimeout of [8e3, 8e3]) {
+        try {
+          decJson = yield fetchJson("https://enc-dec.app/api/dec-abyss", {
+            method: "POST",
+            timeoutMs: attemptTimeout,
+            headers: {
+              "Content-Type": "application/json",
+              Origin: "https://playhydrax.com",
+              Referer: "https://playhydrax.com/"
+            },
+            body: JSON.stringify({ text: enc })
+          });
+          if (decJson && decJson.result && Array.isArray(decJson.result.sources)) break;
+        } catch (_) {
         }
-      );
+      }
       const sources = decJson && decJson.result && decJson.result.sources || [];
       const streams = sources.filter((s) => s && s.status !== false && s.url && /^https?:\/\//i.test(s.url)).map((s) => ({
         url: s.url,
@@ -526,7 +576,11 @@ function extractAbyss(embedUrl, refererUrl) {
         headers: { Referer: "https://abyssplayer.com/" },
         subtitles
       }));
-      return { streams, subtitles };
+      const result = { streams, subtitles };
+      if (streams.length > 0) {
+        abyssCache.set(embedUrl, { at: Date.now(), value: result });
+      }
+      return result;
     } catch (_) {
       return { streams: [], subtitles: [] };
     }
@@ -569,7 +623,7 @@ function extractKotakAjaib(embedUrl, refererUrl) {
           let targetUrl = sourceJson && sourceJson.u ? String(sourceJson.u).trim() : "";
           if (!targetUrl) continue;
           targetUrl = normalizeUrl(targetUrl, "https://kotakajaib.me");
-          if (/hydrax|abyss/i.test(targetUrl)) {
+          if (/hydrax|abyss|superplayer|iamcdn/i.test(targetUrl) || /hydrax|abyss/i.test(provider)) {
             const extracted = yield extractAbyss(targetUrl, targetEmbed);
             allStreams.push(...extracted.streams);
             allSubtitles.push(...extracted.subtitles);
@@ -589,7 +643,7 @@ function finalizeNuvioStreams(_0, _1, _2, _3) {
   return __async(this, arguments, function* (providerName, mediaTitle, rawStreams, meta, season = null, episode = null, opts = {}) {
     if (!Array.isArray(rawStreams) || rawStreams.length === 0) return [];
     const includeOpenSubs = opts.includeOpenSubtitles !== false;
-    const openSubs = includeOpenSubs && meta && meta.imdbId ? yield fetchOpenSubtitlesIndo(meta.imdbId, meta.mediaType, season, episode) : [];
+    const openSubs = includeOpenSubs && meta && meta.imdbId ? yield opts.openSubsPromise || fetchOpenSubtitlesIndo(meta.imdbId, meta.mediaType, season, episode) : [];
     const seenUrls = /* @__PURE__ */ new Set();
     const formatted = [];
     for (const item of rawStreams) {
@@ -645,10 +699,11 @@ function searchPusatFilm(query, baseUrl, wantSeries) {
       const isSeries = href.includes("/series/");
       if (wantSeries !== void 0 && isSeries !== wantSeries) return;
       const img = $(el).find("img").first();
-      const title = $(el).find("h2, h3, h4, p").first().text().trim() || img.attr("alt") || $(el).text().trim();
+      const rawText = $(el).text().trim();
+      const title = img.attr("alt") || $(el).find("h2, h3, h4, p").first().text().trim() || rawText;
       results.push({
-        title,
-        year: extractYear(title),
+        title: title.trim(),
+        year: extractYear(rawText) || extractYear(href),
         isSeries,
         url: normalizeUrl(href, baseUrl)
       });
@@ -664,7 +719,7 @@ function findEpisodeEmbedFromNextData(html, season, episode, baseUrl) {
     `"number"\\s*:\\s*${targetEpisode}[^}]*?"embedUrl"\\s*:\\s*"([^"]+)"`,
     "g"
   );
-  const matches = [...unescaped.matchAll(epRegex)];
+  const matches = [...unescaped.matchAll(epRegex)].filter((m) => !/youtube\.com|youtu\.be/i.test(m[1]));
   if (matches.length === 1) return matches[0][1];
   const seasonMarker = `"seasonNumber":${targetSeason}`;
   const sIdx = unescaped.indexOf(seasonMarker);
@@ -673,7 +728,7 @@ function findEpisodeEmbedFromNextData(html, season, episode, baseUrl) {
     const sMatch = slice.match(
       new RegExp(`"number"\\s*:\\s*${targetEpisode}[\\s\\S]{0,600}?"embedUrl"\\s*:\\s*"([^"]+)"`)
     );
-    if (sMatch && sMatch[1]) return sMatch[1];
+    if (sMatch && sMatch[1] && !/youtube\.com|youtu\.be/i.test(sMatch[1])) return sMatch[1];
   }
   const pathMatch = unescaped.match(
     new RegExp(`(/series/[^"'\\\\]+/season/${targetSeason}/episode/${targetEpisode})`)
@@ -740,9 +795,10 @@ function getStreams(tmdbId, mediaType, season, episode) {
       if (!meta || !meta.title) return [];
       const baseUrl = getBaseUrl();
       const wantSeries = meta.mediaType === "tv";
+      const openSubsPromise = meta.imdbId ? fetchOpenSubtitlesIndo(meta.imdbId, meta.mediaType, season, episode).catch(() => []) : Promise.resolve([]);
       let bestMatch = null;
       let bestScore = 0;
-      for (const query of meta.titles.slice(0, 2)) {
+      for (const query of pickSearchQueries(meta.titles || [meta.title], 2)) {
         const candidates = yield searchPusatFilm(query, baseUrl, wantSeries);
         for (const cand of candidates) {
           const score = scoreCandidate(cand.title, meta.titles, meta.year, cand.year);
@@ -751,7 +807,7 @@ function getStreams(tmdbId, mediaType, season, episode) {
             bestMatch = cand;
           }
         }
-        if (bestScore >= 0.85) break;
+        if (bestScore >= 0.85 || candidates.length === 0) break;
       }
       if (!bestMatch || bestScore < 0.55) return [];
       let rawStreams = [];
@@ -761,18 +817,21 @@ function getStreams(tmdbId, mediaType, season, episode) {
         if (resolved && /kotakajaib\.me/i.test(resolved)) {
           const extracted = yield extractKotakAjaib(resolved, bestMatch.url);
           rawStreams = extracted.streams;
-        } else if (resolved && /hydrax|abyss/i.test(resolved)) {
+        } else if (resolved && /hydrax|abyss|superplayer/i.test(resolved)) {
           const extracted = yield extractAbyss(resolved, bestMatch.url);
           rawStreams = extracted.streams;
         } else {
-          const fallbackEpUrl = resolved || `${bestMatch.url.replace(/\/+$/, "")}/season/${season || 1}/episode/${episode || 1}`;
+          const isInternalPage = resolved && resolved.startsWith(baseUrl);
+          const fallbackEpUrl = (isInternalPage ? resolved : null) || `${bestMatch.url.replace(/\/+$/, "")}/season/${season || 1}/episode/${episode || 1}`;
           rawStreams = yield extractPageEmbeds(fallbackEpUrl);
         }
       } else {
         rawStreams = yield extractPageEmbeds(bestMatch.url);
       }
       const displayTitle = wantSeries ? `${meta.title} S${String(season || 1).padStart(2, "0")}E${String(episode || 1).padStart(2, "0")}` : meta.title;
-      return yield finalizeNuvioStreams("PusatFilm", displayTitle, rawStreams, meta, season, episode);
+      return yield finalizeNuvioStreams("PusatFilm", displayTitle, rawStreams, meta, season, episode, {
+        openSubsPromise
+      });
     } catch (err) {
       console.error("[PusatFilm] Error:", err.message);
       return [];

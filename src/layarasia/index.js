@@ -115,6 +115,14 @@ async function getStreams(tmdbId, mediaType, season, episode) {
         const meta = await resolveMediaMeta(tmdbId, mediaType);
         if (!meta || !meta.title) return [];
 
+        // Skip non-Asian titles immediately to avoid wasted requests on Hollywood movies/shows
+        const asianCountries = new Set(['KR', 'CN', 'TW', 'HK', 'JP', 'TH', 'ID', 'PH', 'MY', 'VN', 'SG']);
+        const asianLangs = new Set(['ko', 'zh', 'ja', 'th', 'id', 'tl', 'ms', 'vi', 'cn']);
+        const isAsian =
+            asianLangs.has(String(meta.originalLanguage || '').toLowerCase()) ||
+            (Array.isArray(meta.originCountries) && meta.originCountries.some((c) => asianCountries.has(c)));
+        if (!isAsian) return [];
+
         const baseUrl = getBaseUrl();
         const wantSeries = meta.mediaType === 'tv';
 

@@ -138,6 +138,16 @@ async function getStreams(tmdbId, mediaType, season, episode) {
         const meta = await resolveMediaMeta(tmdbId, mediaType);
         if (!meta || !meta.title) return [];
 
+        // Skip non-Japanese / non-tokusatsu titles immediately to avoid wasted searches
+        const isJpOrigin =
+            meta.originalLanguage === 'ja' ||
+            (Array.isArray(meta.originCountries) && meta.originCountries.includes('JP'));
+        const isTokuTitle =
+            /kamen\s*rider|super\s*sentai|ultraman|garo|metal\s*hero|tokusatsu|power\s*rangers|godzilla|gavan|sharivan|shaider|jiban|winspector|solbrain|kikaider|inazuman|masked\s*rider|sentai/i.test(
+                meta.title
+            );
+        if (!isJpOrigin && !isTokuTitle) return [];
+
         const baseUrl = getBaseUrl();
         const sNum = Number(season || 1);
         const epNum = Number(episode || 1);

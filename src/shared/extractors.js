@@ -23,9 +23,18 @@ function base64UrlToUint8Array(b64url) {
     return bytes;
 }
 
+const abyssCache = new Map();
+const ABYSS_CACHE_TTL_MS = 5 * 60 * 1000;
+
 export async function extractAbyss(embedUrl, refererUrl) {
     try {
+        const cached = abyssCache.get(embedUrl);
+        if (cached && Date.now() - cached.at < ABYSS_CACHE_TTL_MS) {
+            return cached.value;
+        }
+
         const html = await fetchText(embedUrl, {
+            timeoutMs: 6000,
             headers: refererUrl ? { Referer: refererUrl } : {}
         });
         const match = html.match(/(?:const|var|let)\s+datas\s*=\s*["']([^"']*)["']/);
@@ -34,14 +43,22 @@ export async function extractAbyss(embedUrl, refererUrl) {
         const enc = match[1];
         const subtitles = extractAbyssSubtitles(enc, 'Abyss');
 
-        const decJson = await postJson(
-            'https://enc-dec.app/api/dec-abyss',
-            { text: enc },
-            {
-                Origin: 'https://playhydrax.com',
-                Referer: 'https://playhydrax.com/'
-            }
-        );
+        let decJson = null;
+        for (const attemptTimeout of [8000, 8000]) {
+            try {
+                decJson = await fetchJson('https://enc-dec.app/api/dec-abyss', {
+                    method: 'POST',
+                    timeoutMs: attemptTimeout,
+                    headers: {
+                        'Content-Type': 'application/json',
+                        Origin: 'https://playhydrax.com',
+                        Referer: 'https://playhydrax.com/'
+                    },
+                    body: JSON.stringify({ text: enc })
+                });
+                if (decJson && decJson.result && Array.isArray(decJson.result.sources)) break;
+            } catch (_) {}
+        }
 
         const sources = (decJson && decJson.result && decJson.result.sources) || [];
         const streams = sources
@@ -54,7 +71,11 @@ export async function extractAbyss(embedUrl, refererUrl) {
                 subtitles
             }));
 
-        return { streams, subtitles };
+        const result = { streams, subtitles };
+        if (streams.length > 0) {
+            abyssCache.set(embedUrl, { at: Date.now(), value: result });
+        }
+        return result;
     } catch (_) {
         return { streams: [], subtitles: [] };
     }
@@ -158,7 +179,7 @@ export async function extractKotakAjaib(embedUrl, refererUrl) {
                 if (!targetUrl) continue;
                 targetUrl = normalizeUrl(targetUrl, 'https://kotakajaib.me');
 
-                if (/hydrax|abyss/i.test(targetUrl)) {
+                if (/hydrax|abyss|superplayer|iamcdn/i.test(targetUrl) || /hydrax|abyss/i.test(provider)) {
                     const extracted = await extractAbyss(targetUrl, targetEmbed);
                     allStreams.push(...extracted.streams);
                     allSubtitles.push(...extracted.subtitles);
@@ -561,6 +582,105 @@ export async function extractYourUpload(embedUrl, refererUrl) {
     }
 }
 
+function decodeVoePayload(encoded) {
+    let s = String(encoded || '').replace(/[a-zA-Z]/g, (c) => {
+        const base = c <= 'Z' ? 65 : 97;
+        return String.fromCharCode(((c.charCodeAt(0) - base + 13) % 26) + base);
+    });
+    const tokens = ['@$', '^^', '~@', '%?', '*~', '!!', '#&'];
+    for (let i = 0; i < tokens.length; i++) {
+        s = s.split(tokens[i]).join('');
+    }
+    const b1 = decodeBase64String(s);
+    let shifted = '';
+    for (let i = 0; i < b1.length; i++) {
+        shifted += String.fromCharCode(b1.charCodeAt(i) - 3);
+    }
+    const rev = shifted.split('').reverse().join('');
+    return JSON.parse(decodeBase64String(rev));
+}
+
+export async function extractVoe(embedUrl, refererUrl) {
+    try {
+        let currentUrl = String(embedUrl || '').trim();
+        let html = await fetchText(currentUrl, {
+            timeoutMs: 5500,
+            headers: { Referer: refererUrl || 'https://voe.sx/' }
+        });
+
+        const redirMatch = html.match(/window\.location\.href\s*=\s*['"](https?:\/\/[^'"]+)['"]/i);
+        if (redirMatch && redirMatch[1]) {
+            currentUrl = redirMatch[1];
+            html = await fetchText(currentUrl, {
+                timeoutMs: 5500,
+                headers: { Referer: 'https://voe.sx/' }
+            });
+        }
+
+        const origin = extractOrigin(currentUrl) || 'https://voe.sx';
+        const streams = [];
+        const seen = new Set();
+
+        const jsonScript = html.match(/<script[^>]*type=["']application\/json["'][^>]*>([\s\S]*?)<\/script>/i);
+        if (jsonScript && jsonScript[1]) {
+            try {
+                const arr = JSON.parse(jsonScript[1]);
+                const payload = Array.isArray(arr) ? arr[0] : arr;
+                if (typeof payload === 'string' && payload.length > 20) {
+                    const data = decodeVoePayload(payload);
+                    const hls = data && (data.source || data.hls || (data.file && data.file.hls));
+                    const mp4 = data && (data.direct_access_url || data.mp4);
+                    if (hls && /^https?:\/\//i.test(hls) && !seen.has(hls)) {
+                        seen.add(hls);
+                        streams.push({
+                            url: hls,
+                            quality: '1080p',
+                            serverLabel: 'VOE HLS',
+                            headers: { Referer: `${origin}/`, Origin: origin },
+                            subtitles: []
+                        });
+                    }
+                    if (mp4 && /^https?:\/\//i.test(mp4) && !seen.has(mp4)) {
+                        seen.add(mp4);
+                        streams.push({
+                            url: mp4,
+                            quality: '720p',
+                            serverLabel: 'VOE MP4',
+                            headers: { Referer: `${origin}/`, Origin: origin },
+                            subtitles: []
+                        });
+                    }
+                }
+            } catch (_) {}
+        }
+
+        if (streams.length === 0) {
+            const hlsMatch = html.match(/['"]hls['"]\s*:\s*['"]([^'"]+)['"]/i);
+            if (hlsMatch && hlsMatch[1]) {
+                let u = hlsMatch[1];
+                if (!/^https?:\/\//i.test(u)) {
+                    try {
+                        u = decodeBase64String(u);
+                    } catch (_) {}
+                }
+                if (/^https?:\/\//i.test(u)) {
+                    streams.push({
+                        url: u,
+                        quality: '1080p',
+                        serverLabel: 'VOE HLS',
+                        headers: { Referer: `${origin}/`, Origin: origin },
+                        subtitles: []
+                    });
+                }
+            }
+        }
+
+        return streams;
+    } catch (_) {
+        return [];
+    }
+}
+
 export function extractGoogleDriveUrl(url) {
     const str = String(url || '');
     const m =
@@ -603,7 +723,10 @@ export async function extractGenericEmbed(embedUrl, refererUrl, labelHint = '') 
     if (/xtwap\.top/i.test(url)) {
         return await extractXtwap(url, refererUrl);
     }
-    if (/abyssplayer|playhydrax|hydrax|abyss\.to/i.test(url)) {
+    if (/voe\.sx|voe\./i.test(url)) {
+        return await extractVoe(url, refererUrl);
+    }
+    if (/abyssplayer|playhydrax|hydrax|abyss\.to|superplayer\.my\.id/i.test(url)) {
         const res = await extractAbyss(url, refererUrl);
         return res.streams || [];
     }

@@ -8,6 +8,8 @@ import { getSettings } from './settings.js';
 import { extractYear } from './titleMatch.js';
 
 const DEFAULT_TMDB_API_KEY = '68e094699525b18a70bab2f86b1fa706';
+const metaCache = new Map();
+const META_CACHE_TTL_MS = 10 * 60 * 1000;
 
 function resolveApiKey() {
     const settings = getSettings();
@@ -64,6 +66,12 @@ export async function resolveMediaMeta(id, mediaType = 'movie') {
     const rawId = String(id || '').trim();
     if (!rawId) return null;
 
+    const cacheKey = `${mediaType}:${rawId}`;
+    const cached = metaCache.get(cacheKey);
+    if (cached && Date.now() - cached.at < META_CACHE_TTL_MS) {
+        return cached.value;
+    }
+
     let tmdbId = rawId;
     let normalizedType = mediaType === 'series' || mediaType === 'tv' ? 'tv' : 'movie';
     let imdbId = null;
@@ -87,7 +95,7 @@ export async function resolveMediaMeta(id, mediaType = 'movie') {
     const detailUrl = `https://api.themoviedb.org/3/${endpoint}/${encodeURIComponent(tmdbId)}?api_key=${apiKey}&append_to_response=external_ids,alternative_titles`;
 
     try {
-        const data = await fetchJson(detailUrl);
+        const data = await fetchJson(detailUrl, { timeoutMs: 5000 });
         if (!data || (!data.title && !data.name)) {
             return imdbId ? await fetchCinemetaFallback(imdbId, normalizedType) : null;
         }
@@ -124,7 +132,7 @@ export async function resolveMediaMeta(id, mediaType = 'movie') {
                   .sort((a, b) => a.seasonNumber - b.seasonNumber)
             : [];
 
-        return {
+        const result = {
             tmdbId,
             imdbId: resolvedImdb,
             mediaType: normalizedType,
@@ -138,6 +146,8 @@ export async function resolveMediaMeta(id, mediaType = 'movie') {
             originalLanguage: data.original_language || '',
             seasons
         };
+        metaCache.set(cacheKey, { at: Date.now(), value: result });
+        return result;
     } catch (_) {
         return imdbId ? await fetchCinemetaFallback(imdbId, normalizedType) : null;
     }

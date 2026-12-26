@@ -10,7 +10,7 @@ export async function finalizeNuvioStreams(providerName, mediaTitle, rawStreams,
 
     const includeOpenSubs = opts.includeOpenSubtitles !== false;
     const openSubs = includeOpenSubs && meta && meta.imdbId
-        ? await fetchOpenSubtitlesIndo(meta.imdbId, meta.mediaType, season, episode)
+        ? await (opts.openSubsPromise || fetchOpenSubtitlesIndo(meta.imdbId, meta.mediaType, season, episode))
         : [];
 
     const seenUrls = new Set();
